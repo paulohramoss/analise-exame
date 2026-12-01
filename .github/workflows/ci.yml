@@ -65,7 +65,7 @@ jobs:
 
       - name: Capturas de tela
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: capturas-e2e
           path: e2e/capturas/
