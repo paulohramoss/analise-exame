@@ -45,7 +45,9 @@ jobs:
     # Fluxos principais no navegador (e2e/): cadastro, exame, edição do laudo,
     # metas/lembretes, "O que mudou" e tela Hoje. Supabase em memória e IA
     # simulada: nenhum segredo nem custo. Capturas de tela ficam como artefato.
-    runs-on: ubuntu-latest
+    # Fixo em 24.04: o Playwright 1.58 não instala o Chromium no ubuntu-latest
+    # (hoje 26.04). Só mudar quando subir o Playwright para uma versão que suporte.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
