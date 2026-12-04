@@ -6,7 +6,7 @@
 #
 annotated-types==0.8.0
     # via pydantic
-anthropic==2.8.0
+anthropic==2.14.0
     # via -r requirements.in
 anyio==4.14.2
     # via
@@ -61,7 +61,7 @@ flask-limiter==4.1.1
     # via -r requirements.in
 google-auth==2.56.2
     # via google-genai
-google-genai==3.3.0
+google-genai==3.6.1
     # via -r requirements.in
 googleapis-common-protos==1.75.5
     # via opentelemetry-exporter-otlp-proto-http
@@ -115,7 +115,7 @@ markupsafe==3.0.3
     #   werkzeug
 multidict==7.1.0
     # via yarl
-numpy==2.5.4
+numpy==2.5.5
     # via -r requirements.in
 opentelemetry-api==1.45.2
     # via
@@ -190,7 +190,7 @@ python-dotenv==1.2.4
     # via -r requirements.in
 realtime==2.34.1
     # via supabase
-redis==8.1.0
+redis==8.2.0
     # via
     #   -r requirements.in
     #   rq
