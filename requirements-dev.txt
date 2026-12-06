@@ -90,7 +90,7 @@ docstring-parser==0.18.0
     #   anthropic
 fakeredis==2.41.0
     # via -r requirements-dev.in
-filelock==4.2.1
+filelock==4.3.0
     # via cachecontrol
 flask==3.1.3
     # via
