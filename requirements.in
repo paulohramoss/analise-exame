@@ -14,12 +14,12 @@ flask-limiter>=3.8.0
 # Analytics de produto/erros/IA (ver web/posthog.py). Para os logs, só o
 # exportador OTLP via HTTP — o pacote "opentelemetry-exporter-otlp" completo
 # puxa gRPC (dezenas de MB) sem necessidade, pesando no limite da Vercel.
-posthog>=8.0.2
+posthog>=8.11.2
 opentelemetry-api
 opentelemetry-sdk
 opentelemetry-exporter-otlp-proto-http
-google-genai>=3.6.1
-anthropic>=2.14.0
+google-genai>=3.7.0
+anthropic>=2.17.0
 pillow>=13.0.0
 pydicom>=2.4.4
 # Leitura de exames em PDF (páginas → imagens, texto do laudo). PDFium do
@@ -32,5 +32,5 @@ supabase>=2.34.1,<3
 httpx>=0.28.1
 dnspython>=2.9.2
 redis>=8.2.0
-rq>=3.0.0
+rq>=3.0.1
 sentry-sdk[flask]>=2.75.0
