@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from flask import Blueprint, flash, g, jsonify, redirect, render_template, request, url_for
 
-from core import analyzer, cost_tracking, db, idioma, jobs, privacy
+from core import analyzer, cost_tracking, db, idioma, jobs, privacy, raciocinio
 from core.build_info import get_build_version
 from core.email_validation import validar_email_cadastro
 from web import config, costs, marketing, posthog, presentation, professional, prontuario, security, uploads
@@ -42,6 +42,8 @@ class _AnalysisInput:
     display_images: list[dict] = field(default_factory=list)
     exam_category: str = "imagem"  # imagem | dinamometria | laboratorial
     laudo_idioma: str = "pt-BR"  # pt-BR | en (core/idioma.py)
+    avaliacao_texto: str = ""  # avaliação clínica escrita pelo profissional (core/raciocinio.py)
+    avaliacao_audio: tuple[bytes, str] | None = None  # áudio da avaliação (bytes, mime); não é gravado
 
     @classmethod
     def from_uploads(cls, upload_items: list[dict], user_description: str) -> "_AnalysisInput":
@@ -88,6 +90,25 @@ class _AnalysisInput:
             "user_agent": request.headers.get("User-Agent"),
             **extra,
         }
+
+
+def _read_evaluation() -> tuple[str, tuple[bytes, str] | None, str | None]:
+    """Avaliação do profissional no envio: (texto, áudio, erro para o usuário).
+
+    O áudio fica só em memória até a transcrição; não é gravado em disco nem no banco.
+    """
+    texto = (request.form.get("clinical_evaluation") or "").strip()
+    arquivo = request.files.get("evaluation_audio")
+    if not arquivo or not arquivo.filename:
+        return texto, None, None
+    mime = raciocinio.mime_do_audio(arquivo.mimetype, arquivo.filename)
+    if not mime:
+        return texto, None, "Formato de áudio não aceito. Grave pelo botão da página ou envie WAV, MP3, M4A, OGG ou OPUS."
+    data = arquivo.read(raciocinio.AUDIO_MAX_BYTES + 1)
+    if len(data) > raciocinio.AUDIO_MAX_BYTES:
+        mb = raciocinio.AUDIO_MAX_BYTES // (1024 * 1024)
+        return texto, None, f"O áudio da avaliação passou de {mb} MB. Grave até uns 4 minutos ou resuma em texto."
+    return texto, ((data, mime) if data else None), None
 
 
 _CATEGORY_MODALITY = {"dinamometria": "Dinamometria", "laboratorial": "Laboratorial"}
@@ -153,6 +174,8 @@ def _enqueue(mode: str, prepared: _AnalysisInput, persist: dict, display_extra: 
         display_extra=display_extra,
         exam_category=prepared.exam_category,
         laudo_idioma=prepared.laudo_idioma,
+        avaliacao_texto=prepared.avaliacao_texto,
+        avaliacao_audio=prepared.avaliacao_audio,
     )
 
 
@@ -172,6 +195,8 @@ def _run_now(mode: str, prepared: _AnalysisInput, api_key: str, persist: dict) -
         on_late_usage=cost_tracking.late_usage_recorder(costs.cost_budget_scopes(mode)),
         exam_category=prepared.exam_category,
         laudo_idioma=prepared.laudo_idioma,
+        avaliacao_texto=prepared.avaliacao_texto,
+        avaliacao_audio=prepared.avaliacao_audio,
     )
     costs.record_analysis_cost(mode, result)
     result["analise_id"] = db.salvar_analise_com_imagens(
@@ -300,6 +325,9 @@ def analyze():
     files = uploads.files_from_request()[:uploads.max_images_for_request()]
     if not files:
         return _back("Nenhuma imagem enviada.")
+    avaliacao_texto, avaliacao_audio, avaliacao_erro = _read_evaluation()
+    if avaliacao_erro:
+        return _back(avaliacao_erro)
     upload_items = _save_uploads(files, uploads.max_images_for_request())
     if not upload_items:
         return _back(f"Não foi possível ler o arquivo. Use: {', '.join(sorted(uploads.ALLOWED_EXTENSIONS))} (PDF protegido por senha não é aceito).")
@@ -311,6 +339,7 @@ def analyze():
         return _back("Paciente não encontrado no seu cadastro.")
 
     prepared = _AnalysisInput.from_uploads(upload_items, request.form.get("description", "").strip())
+    prepared.avaliacao_texto, prepared.avaliacao_audio = avaliacao_texto, avaliacao_audio
     persist = prepared.persist_fields(
         cliente_id=g.get("cliente_id"), responsavel=responsible_info, paciente_id=paciente_id,
     )
@@ -561,11 +590,15 @@ def api_analyze():
     files = [f for f in files if uploads.allowed_file(f.filename)][:uploads.max_images_for_request()]
     if not files:
         return jsonify({"error": "Formato de arquivo não suportado"}), 400
+    avaliacao_texto, avaliacao_audio, avaliacao_erro = _read_evaluation()
+    if avaliacao_erro:
+        return jsonify({"error": avaliacao_erro}), 400
     upload_items = _save_uploads(files, uploads.max_images_for_request())
     if not upload_items:
         return jsonify({"error": "Nenhum arquivo válido pôde ser processado"}), 400
 
     prepared = _AnalysisInput.from_uploads(upload_items, request.form.get("description", ""))
+    prepared.avaliacao_texto, prepared.avaliacao_audio = avaliacao_texto, avaliacao_audio
     persist = prepared.persist_fields()
 
     job_id = _enqueue("api", prepared, persist)
