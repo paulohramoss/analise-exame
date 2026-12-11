@@ -362,6 +362,18 @@
                     </div>
                 </div>
 
+                {% if evaluation_warning %}
+                <p class="evaluation-note" role="note">{{ evaluation_warning }}</p>
+                {% endif %}
+                {% if reasoning_failed %}
+                <p class="evaluation-note" role="note">Não foi possível montar o raciocínio clínico desta vez: o laudo do exame está completo abaixo. Envie de novo para tentar outra vez.</p>
+                {% endif %}
+                {% if evaluation_transcript %}
+                <details class="evaluation-transcript">
+                    <summary>O que entendemos do seu áudio</summary>
+                    <p>{{ evaluation_transcript }}</p>
+                </details>
+                {% endif %}
                 {% if translation_failed %}
                 <p class="translation-note" role="note">Não foi possível traduzir o laudo para o inglês desta vez: ele está em português. Envie o exame de novo para tentar outra vez. · The report could not be translated this time and is shown in Portuguese.</p>
                 {% endif %}

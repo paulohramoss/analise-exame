@@ -219,6 +219,8 @@ def run_analysis_job(
     trace_id: str | None = None,
     exam_category: str = "imagem",
     laudo_idioma: str = "pt-BR",
+    avaliacao_texto: str = "",
+    avaliacao_audio: tuple | None = None,
 ) -> dict:
     """
     Executado pelo worker RQ (processo separado, sem contexto Flask).
@@ -248,7 +250,7 @@ def run_analysis_job(
             user_description=user_description, model_name=model_name, api_key=api_key,
             anthropic_api_key=anthropic_api_key, exclude_gemini_cost=exclude_gemini_cost,
             cost_scopes=cost_scopes, persist=persist, display_extra=display_extra, exam_category=exam_category,
-            laudo_idioma=laudo_idioma,
+            laudo_idioma=laudo_idioma, avaliacao_texto=avaliacao_texto, avaliacao_audio=avaliacao_audio,
         )
     finally:
         unbind_trace_id(token)
@@ -284,7 +286,7 @@ def _set_stage(stage: str) -> None:
 def _run_analysis(
     *, mode, images, image_meta, exam_filename, user_description, model_name,
     api_key, anthropic_api_key, exclude_gemini_cost, cost_scopes, persist, display_extra,
-    exam_category="imagem", laudo_idioma="pt-BR",
+    exam_category="imagem", laudo_idioma="pt-BR", avaliacao_texto="", avaliacao_audio=None,
 ) -> dict:
     logger.info("Job de análise iniciado (mode=%s, imagens=%d)", mode, len(images))
     t0 = time.time()
@@ -293,6 +295,7 @@ def _run_analysis(
             images=images, exam_filename=exam_filename, api_key=api_key, user_description=user_description,
             model_name=model_name, anthropic_api_key=anthropic_api_key, persist=persist,
             cost_scopes=cost_scopes, exam_category=exam_category, laudo_idioma=laudo_idioma,
+            avaliacao_texto=avaliacao_texto, avaliacao_audio=avaliacao_audio,
         )
     except Exception as exc:
         from core.analyzer import ExamReadError
@@ -312,7 +315,7 @@ def _run_analysis(
 
 
 def _analyze(*, images, exam_filename, api_key, user_description, model_name, anthropic_api_key, persist,
-             cost_scopes, exam_category, laudo_idioma="pt-BR"):
+             cost_scopes, exam_category, laudo_idioma="pt-BR", avaliacao_texto="", avaliacao_audio=None):
     from core import cost_tracking
     from core.analyzer import analyze_exam_from_bytes
     from web.posthog import init_posthog
@@ -331,6 +334,8 @@ def _analyze(*, images, exam_filename, api_key, user_description, model_name, an
         on_progress=_set_stage,
         exam_category=exam_category,
         laudo_idioma=laudo_idioma,
+        avaliacao_texto=avaliacao_texto,
+        avaliacao_audio=tuple(avaliacao_audio) if avaliacao_audio else None,
     )
 
 

@@ -198,6 +198,11 @@ def result_view(result: dict) -> dict:
         "laudo_idioma": laudo_idioma,
         # Pediu inglês e a tradução falhou: o laudo veio em português (avisar na tela).
         "translation_failed": bool(result.get("traducao_falhou")),
+        # Raciocínio clínico (core/raciocinio.py): o que foi entendido do áudio e avisos.
+        "evaluation_transcript": result.get("avaliacao_transcrita") or "",
+        "evaluation_warning": result.get("avaliacao_aviso") or "",
+        "reasoning_ready": bool(result.get("raciocinio")),
+        "reasoning_failed": bool(result.get("raciocinio_falhou")),
         "exam_type": exam_type_label(result["exam_type"], laudo_idioma),
         "references_used": result["references_used"],
         "model_used": result["model_used"],

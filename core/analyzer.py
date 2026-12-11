@@ -22,7 +22,7 @@ from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
 
-from core import annotations, dynamometry, idioma, lab_tests, pubmed
+from core import annotations, dynamometry, idioma, lab_tests, pubmed, raciocinio
 from core.env import configured
 from core import ai_monitor, shared_cache
 from core.ttl_cache import TTLCache
@@ -80,6 +80,10 @@ _REFINE_MIN_EDGE_PX = 768
 # Laudo em inglês (core/idioma.py): tradução do resultado pronto, com prazo
 # próprio — como a marcação, fica fora do ANALYSIS_BUDGET_SECONDS.
 _TRANSLATION_TIMEOUT_SECONDS = float(os.environ.get("TRANSLATION_TIMEOUT_SECONDS", "60"))
+# Raciocínio clínico (core/raciocinio.py): transcrição do áudio da avaliação e
+# raciocínio exame × avaliação, cada um com prazo próprio, fora do orçamento do laudo.
+_TRANSCRIPTION_TIMEOUT_SECONDS = float(os.environ.get("TRANSCRIPTION_TIMEOUT_SECONDS", "45"))
+_REASONING_TIMEOUT_SECONDS = float(os.environ.get("REASONING_TIMEOUT_SECONDS", "75"))
 _INCLUDE_REFERENCE_PDF = os.environ.get("INCLUDE_REFERENCE_PDF", "false").strip().lower() in {"1", "true", "yes", "on"}
 
 # Reserva de tempo exigida antes de gastar uma chamada extra na detecção visual
@@ -1990,6 +1994,75 @@ def _translate_result(
     return idioma.traduzir_resultado(result, gerar)
 
 
+def _transcribe_evaluation(
+    gemini_client,
+    model_name: str,
+    audio: tuple[bytes, str],
+    on_progress: Callable[[str], None] | None,
+    ai_session_id: str | None = None,
+    ai_trace_id: str | None = None,
+    posthog_distinct_id: str | None = None,
+) -> tuple[str, dict | None, str | None]:
+    """Áudio da avaliação → (transcrição sem identificadores, uso, aviso para o profissional)."""
+    if gemini_client is None:
+        return "", None, ("O áudio não pôde ser transcrito agora (serviço de transcrição indisponível). "
+                          "Escreva a avaliação para incluí-la no raciocínio.")
+    _notify(on_progress, "ouvindo_avaliacao")
+    data, mime = audio
+    try:
+        response = _generate_with_retry(
+            gemini_client, model_name,
+            [types.Part.from_bytes(data=data, mime_type=mime), types.Part.from_text(text=raciocinio.PROMPT_TRANSCRICAO)],
+            max_output_tokens=4096, deadline=time.monotonic() + _TRANSCRIPTION_TIMEOUT_SECONDS,
+            ai_session_id=ai_session_id, ai_trace_id=ai_trace_id, posthog_distinct_id=posthog_distinct_id,
+        )
+        texto = raciocinio.limpar_avaliacao(response.text or "")
+    except Exception:
+        logger.warning("Transcrição do áudio da avaliação falhou.", exc_info=True)
+        return "", None, "Não foi possível ouvir o áudio da avaliação. Tente gravar de novo ou escreva a avaliação."
+    if not texto or set(texto.replace("[inaudível]", "").strip()) <= set(" .,"):
+        return "", _extract_gemini_usage(model_name, response), (
+            "O áudio da avaliação ficou inaudível. Tente gravar de novo, mais perto do microfone, ou escreva a avaliação.")
+    return texto, _extract_gemini_usage(model_name, response), None
+
+
+def _add_clinical_reasoning(
+    result: dict,
+    avaliacao: str,
+    gemini_client,
+    model_name: str,
+    anthropic_api_key: str,
+    on_progress: Callable[[str], None] | None,
+    posthog_client=None,
+    ai_session_id: str | None = None,
+    ai_trace_id: str | None = None,
+    posthog_distinct_id: str | None = None,
+) -> dict:
+    """Laudo pronto + avaliação → bloco de raciocínio no topo do laudo. Se falhar, o laudo fica como está."""
+    _notify(on_progress, "raciocinio")
+    laudo = result.get("analysis") or ""
+    prompt = raciocinio.build_prompt(_strip_references(laudo), avaliacao, result.get("references") or [])
+    try:
+        text, item, _model = _generate_structured_text(
+            gemini_client, model_name, anthropic_api_key, [], prompt,
+            time.monotonic() + _REASONING_TIMEOUT_SECONDS, prefer_claude=True, json_mode=False,
+            ai_session_id=ai_session_id, ai_trace_id=ai_trace_id,
+            posthog_distinct_id=posthog_distinct_id, posthog_client=posthog_client,
+        )
+        if item:
+            result.setdefault("usage", []).append(item)
+        bloco = raciocinio.parse(text)
+        if not bloco:
+            raise ValueError("raciocínio sem todas as partes")
+    except Exception:
+        logger.warning("Raciocínio clínico falhou; o laudo segue sem o bloco.", exc_info=True)
+        result["raciocinio_falhou"] = True
+        return result
+    result["analysis"] = raciocinio.com_raciocinio(laudo, bloco)
+    result["raciocinio"] = True
+    return result
+
+
 def analyze_exam_from_bytes(
     exam_images_data: list[tuple[bytes, str]] | tuple[bytes, str],
     exam_filename: str,
@@ -2004,6 +2077,8 @@ def analyze_exam_from_bytes(
     on_progress: Callable[[str], None] | None = None,
     exam_category: str = "imagem",
     laudo_idioma: str = idioma.PADRAO,
+    avaliacao_texto: str = "",
+    avaliacao_audio: tuple[bytes, str] | None = None,
 ) -> dict:
     """
     Analisa exames médicos diretamente dos bytes das imagens.
@@ -2027,6 +2102,9 @@ def analyze_exam_from_bytes(
             "laboratorial" (ver _analyze_structured_exam)
         laudo_idioma: "pt-BR" (padrão) ou "en". A análise é sempre feita em
             português; em inglês, o resultado pronto é traduzido no fim.
+        avaliacao_texto / avaliacao_audio: a avaliação clínica do profissional,
+            escrita e/ou em áudio (bytes, mime). Com ela, o laudo ganha no topo o
+            raciocínio clínico exame × avaliação (core/raciocinio.py).
     """
     if isinstance(exam_images_data, tuple) and len(exam_images_data) == 2 and isinstance(exam_images_data[0], bytes):
         exam_images_data = [exam_images_data]
@@ -2042,6 +2120,10 @@ def analyze_exam_from_bytes(
     laudo_idioma = idioma.normalizar(laudo_idioma)
     # Em português a chave é a mesma de antes (o cache existente continua valendo).
     cache_scope = f"{exam_category}|{user_description}" + ("|en" if laudo_idioma == "en" else "")
+    avaliacao_texto = raciocinio.limpar_avaliacao(avaliacao_texto)
+    if avaliacao_texto or avaliacao_audio:
+        audio_hash = hashlib.sha256(avaliacao_audio[0]).hexdigest() if avaliacao_audio else ""
+        cache_scope += f"|avaliacao:{avaliacao_texto}|{audio_hash}"
     cache_key = _analysis_cache_key(
         [data for data, _ in exam_images], cache_scope, model_name, bool(anthropic_api_key)
     )
@@ -2062,19 +2144,49 @@ def analyze_exam_from_bytes(
         raise RuntimeError("Nenhum provedor de IA configurado.")
     gemini_client = _make_gemini_client(api_key, posthog_client) if use_gemini else None
 
-    if exam_category in _STRUCTURED_MODULES:
-        result = _analyze_structured_exam(
-            exam_category, gemini_client, model_name, anthropic_api_key, exam_images, user_description,
-            deadline, on_progress, posthog_client, ai_session_id, ai_trace_id, posthog_distinct_id,
+    # Avaliação do profissional (texto e/ou áudio): entra no contexto clínico do
+    # laudo e, no fim, vira o raciocínio exame × avaliação.
+    transcricao, avaliacao_aviso, avaliacao_usage = "", None, []
+    if avaliacao_audio:
+        transcricao, item, avaliacao_aviso = _transcribe_evaluation(
+            gemini_client, model_name, avaliacao_audio, on_progress, ai_session_id, ai_trace_id, posthog_distinct_id,
         )
+        if item:
+            avaliacao_usage.append(item)
+    avaliacao = raciocinio.juntar_avaliacao(avaliacao_texto, transcricao)
+    user_description = raciocinio.descricao_com_avaliacao(user_description, avaliacao)
+
+    def _finish(result: dict) -> dict:
+        """Raciocínio → tradução → texto ao paciente; depois o cache."""
+        resumido = _DEADLINE_NOTICE in (result.get("analysis") or "")  # antes da tradução, em português
         result["idioma"] = idioma.PADRAO
+        result["usage"] = avaliacao_usage + (result.get("usage") or [])
+        if avaliacao:
+            result["avaliacao"] = avaliacao  # já sem identificadores; vai para o histórico do laudo
+        if transcricao:
+            result["avaliacao_transcrita"] = transcricao
+        if avaliacao_aviso:
+            result["avaliacao_aviso"] = avaliacao_aviso
+        if avaliacao:
+            _add_clinical_reasoning(result, avaliacao, gemini_client, model_name, anthropic_api_key, on_progress,
+                                    posthog_client, ai_session_id, ai_trace_id, posthog_distinct_id)
         if laudo_idioma == "en":
             _translate_result(result, gemini_client, model_name, anthropic_api_key, on_progress,
                               posthog_client, ai_session_id, ai_trace_id, posthog_distinct_id)
-        if not result.get("traducao_falhou"):
+        if result.get("raciocinio"):
+            result["texto_paciente"] = raciocinio.texto_para_paciente(result["analysis"])
+        # Laudo resumido por falta de tempo ou etapa que falhou: reenviar deve tentar de novo.
+        incompleto = resumido or result.get("traducao_falhou") or result.get("raciocinio_falhou") or avaliacao_aviso
+        if not incompleto:
             _store_cached_analysis(cache_key, result)
         ai_monitor.registrar_duracao(time.monotonic() - started)
         return result
+
+    if exam_category in _STRUCTURED_MODULES:
+        return _finish(_analyze_structured_exam(
+            exam_category, gemini_client, model_name, anthropic_api_key, exam_images, user_description,
+            deadline, on_progress, posthog_client, ai_session_id, ai_trace_id, posthog_distinct_id,
+        ))
 
     screening_usage: list[dict] = []
     if _EXAM_SCREENING_ENABLED:
@@ -2178,14 +2290,7 @@ def analyze_exam_from_bytes(
         "num_images": len(exam_images),
         "usage": usage,
         "cache_hit": False,
-        "idioma": idioma.PADRAO,
     }
-    if laudo_idioma == "en":
-        _translate_result(result, gemini_client, model_name, anthropic_api_key, on_progress,
-                          posthog_client, ai_session_id, ai_trace_id, posthog_distinct_id)
-    # Laudo resumido por falta de tempo ou tradução que falhou: reenviar deve tentar de novo.
-    if _DEADLINE_NOTICE not in final_analysis and not result.get("traducao_falhou"):
-        _store_cached_analysis(cache_key, result)
+    result = _finish(result)
     logger.info("Análise concluída em %.1fs (modelo: %s).", time.monotonic() - started, model_used)
-    ai_monitor.registrar_duracao(time.monotonic() - started)
     return result

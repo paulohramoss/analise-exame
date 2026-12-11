@@ -824,3 +824,20 @@
 .translation-note { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: #fff7e6; color: #8a5300; font-size: 0.85rem; }
 .inline-select { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; font-size: 0.85rem; color: var(--text-muted, #64748b); }
 .inline-select select { width: auto; padding: 6px 8px; }
+
+/* Raciocínio clínico (exame × avaliação) no topo do laudo */
+.laudo-raciocinio { border: 1px solid #bfdbfe; background: #f5f9ff; border-left: 4px solid var(--primary, #1B72E8); border-radius: 10px; padding: 12px 16px 6px; margin: 0 0 18px; }
+.laudo-raciocinio h3:first-child { margin-top: 0; color: var(--primary-dark, #155FC4); }
+.laudo-raciocinio h4 { margin: 14px 0 4px; }
+.evaluation-note { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: #fff7e6; color: #8a5300; font-size: 0.85rem; }
+.evaluation-transcript { margin: 0 0 12px; font-size: 0.85rem; color: var(--text-muted, #64748b); }
+.evaluation-transcript summary { cursor: pointer; font-weight: 700; color: var(--text, #1e293b); }
+.evaluation-transcript p { white-space: pre-wrap; margin: 6px 0 0; }
+
+/* Sua avaliação (áudio ou texto) no envio */
+.eval-recorder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.eval-recorder .eval-timer { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 3.2em; }
+.eval-recorder .is-recording { background: #dc2626 !important; border-color: #dc2626 !important; color: #fff !important; }
+.eval-recorder audio { height: 36px; max-width: 100%; }
+.eval-status { font-size: 0.8rem; color: var(--text-muted, #64748b); }
+.eval-status.is-error { color: #b91c1c; }
