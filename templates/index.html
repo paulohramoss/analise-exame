@@ -6,6 +6,7 @@
     <title>Análise de exames por IA — Three Health</title>
     {% import "_layout.html" as layout %}
     {{ layout.head_assets() }}
+    <script src="{{ static_url('avaliacao-audio.js') }}" defer></script>
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
     <style>
         .image-thumbnails {
@@ -433,10 +434,39 @@
                     </div>
                 </section>
 
-                <!-- Etapa 2: contexto clínico (colapsável) -->
+                <!-- Etapa 2: avaliação do profissional (áudio ou texto) → raciocínio clínico -->
+                <section class="form-step">
+                    <div class="form-step-head">
+                        <span class="form-step-num">2</span>
+                        <div class="form-step-title">
+                            <h3 class="form-step-heading">Sua avaliação <span class="form-step-tag">Opcional</span></h3>
+                            <span class="form-step-hint">Grave um áudio ou escreva o que achou: onde dói, quais testes deram positivo, como está a função e o que o paciente quer voltar a fazer. Você recebe o raciocínio pronto: o que o exame mostra, se bate com a clínica, sinais de alerta, o que considerar, a conduta pela evidência e um texto para o paciente.</span>
+                        </div>
+                    </div>
+                    <div class="form-step-body" data-eval-audio>
+                        <div class="eval-recorder">
+                            <button type="button" class="btn-secondary btn-small" data-eval-record>{{ layout.icon("mic", 16) }} <span data-eval-record-label>Gravar avaliação</span></button>
+                            <span class="eval-timer" data-eval-timer aria-live="polite"></span>
+                            <label class="btn-ghost btn-small" for="evaluation_audio_file">ou escolher um áudio</label>
+                            <input type="file" id="evaluation_audio_file" data-eval-file accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav" hidden>
+                            <input type="file" name="evaluation_audio" id="evaluation_audio" hidden>
+                            <audio controls data-eval-player hidden></audio>
+                            <button type="button" class="btn-ghost btn-small" data-eval-remove hidden>Remover áudio</button>
+                        </div>
+                        <p class="eval-status" data-eval-status aria-live="polite"></p>
+                        <div class="form-group">
+                            <label for="clinical_evaluation">Ou escreva a avaliação</label>
+                            <textarea name="clinical_evaluation" id="clinical_evaluation" rows="4" maxlength="6000"
+                                placeholder="Ex: dor anterior no joelho D há 3 meses, piora ao descer escada e agachar. Teste de Clarke +, step-down com valgo dinâmico, Lachman e McMurray negativos. Agachamento até 60° com dor 6/10. Quer voltar a correr 10 km."></textarea>
+                            <small>Não precisa colocar nome do paciente: identificadores são removidos antes da análise. O áudio é só transcrito, não fica gravado.</small>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Etapa 3: contexto clínico (colapsável) -->
                 <section class="form-step">
                     <button type="button" class="form-step-head form-step-toggle" id="clinical-toggle" aria-expanded="false" aria-controls="clinical-section">
-                        <span class="form-step-num">2</span>
+                        <span class="form-step-num">3</span>
                         <span class="form-step-title">
                             <span class="form-step-heading">Contexto clínico <span class="form-step-tag">Opcional</span></span>
                             <span class="form-step-hint">Idade, queixa, lateralidade e histórico melhoram a precisão da análise.</span>
@@ -522,10 +552,10 @@
                     </div>
                 </section>
 
-                <!-- Etapa 3: responsável -->
+                <!-- Etapa 4: responsável -->
                 <section class="form-step">
                     <div class="form-step-head">
-                        <span class="form-step-num">3</span>
+                        <span class="form-step-num">4</span>
                         <div class="form-step-title">
                             <h3 class="form-step-heading">Responsável pelo laudo <span class="form-step-tag">Opcional</span></h3>
                             <span class="form-step-hint">Se preenchido, aparece no cabeçalho do laudo e do PDF.</span>

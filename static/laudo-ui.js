@@ -43,6 +43,7 @@
         const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
         const out = [];
         let alertOpen = false;  // dentro da seção 0 (<section class="laudo-alertas">)
+        let reasoningOpen = false;  // dentro do raciocínio clínico (<section class="laudo-raciocinio">)
         let paragraph = [];
         let list = null;        // { tag: 'ul' | 'ol', items: [] }
         let quote = [];
@@ -90,6 +91,12 @@
             if (heading) {
                 flushAll();
                 if (alertOpen) { out.push('</section>'); alertOpen = false; }
+                // O raciocínio (core/raciocinio.py) tem subtítulos "###": só um "##" o encerra.
+                if (reasoningOpen && heading[1].length <= 2) { out.push('</section>'); reasoningOpen = false; }
+                if (heading[1].length <= 2 && /^(RACIOC[IÍ]NIO CL[IÍ]NICO|CLINICAL REASONING)/i.test(heading[2])) {
+                    out.push('<section class="laudo-raciocinio">');
+                    reasoningOpen = true;
+                }
                 if (/^0\s*[.)]\s*SINAIS DE ALERTA/i.test(heading[2])) {
                     out.push('<section class="laudo-alertas ' + (hasAlert(text) ? 'has-alert' : 'no-alert') + '">');
                     alertOpen = true;
@@ -117,6 +124,7 @@
         }
         flushAll();
         if (alertOpen) out.push('</section>');
+        if (reasoningOpen) out.push('</section>');
         return out.join('\n');
     }
 
@@ -131,6 +139,8 @@
         analisando: 'Analisando as imagens com os modelos de IA',
         consenso: 'Gerando o laudo de consenso entre os modelos',
         marcando_achados: 'Marcando os achados nas imagens',
+        ouvindo_avaliacao: 'Ouvindo a sua avaliação',
+        raciocinio: 'Montando o raciocínio clínico',
         traduzindo: 'Traduzindo o laudo para o inglês',
         lendo_valores: 'Lendo os valores do relatório',
         interpretando: 'Interpretando os resultados',
