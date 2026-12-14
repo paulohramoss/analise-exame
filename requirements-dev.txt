@@ -8,7 +8,7 @@ annotated-types==0.8.0
     # via
     #   -c requirements.txt
     #   pydantic
-anthropic==2.14.0
+anthropic==2.17.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -106,7 +106,7 @@ google-auth==2.56.2
     # via
     #   -c requirements.txt
     #   google-genai
-google-genai==3.6.1
+google-genai==3.7.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -203,7 +203,7 @@ numpy==2.5.5
     # via
     #   -c requirements.txt
     #   -r requirements.in
-opentelemetry-api==1.45.2
+opentelemetry-api==1.45.3
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -212,34 +212,34 @@ opentelemetry-api==1.45.2
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-opentelemetry-exporter-http-transport==0.66b2
+opentelemetry-exporter-http-transport==0.66b3
     # via
     #   -c requirements.txt
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-common==0.66b2
+opentelemetry-exporter-otlp-common==0.66b3
     # via
     #   -c requirements.txt
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-common==1.45.2
+opentelemetry-exporter-otlp-proto-common==1.45.3
     # via
     #   -c requirements.txt
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.3
     # via
     #   -c requirements.txt
     #   -r requirements.in
-opentelemetry-proto==1.45.2
+opentelemetry-proto==1.45.3
     # via
     #   -c requirements.txt
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-sdk==1.45.2
+opentelemetry-sdk==1.45.3
     # via
     #   -c requirements.txt
     #   -r requirements.in
     #   opentelemetry-exporter-otlp-common
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-semantic-conventions==0.66b2
+opentelemetry-semantic-conventions==0.66b3
     # via
     #   -c requirements.txt
     #   opentelemetry-sdk
@@ -279,7 +279,7 @@ postgrest==2.34.1
     # via
     #   -c requirements.txt
     #   supabase
-posthog==8.0.2
+posthog==8.11.2
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -374,7 +374,7 @@ requests==2.34.2
     #   posthog
 rich==15.0.0
     # via pip-audit
-rq==3.0.0
+rq==3.0.1
     # via
     #   -c requirements.txt
     #   -r requirements.in
