@@ -143,7 +143,9 @@ def register(app: Flask, build_version: str) -> None:
     def set_security_headers(response):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        # Microfone só para o próprio site: a avaliação em áudio é gravada no
+        # navegador (static/avaliacao-audio.js). Iframes de terceiros seguem sem acesso.
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=()")
         # CSP mínima e segura de ativar já: impede clickjacking, <base> injetado e
         # plugins. Restringir script-src exige mover os scripts inline para
         # arquivos/nonce — fica para uma etapa própria.

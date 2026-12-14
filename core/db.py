@@ -778,6 +778,11 @@ def salvar_analise_com_imagens(
     salvar_analise (descricao_usuario, modalidade, ip_address, user_agent,
     cliente_id, responsavel, sessao_id). Retorna o UUID da análise ou None.
     """
+    if result.get("avaliacao"):
+        # A avaliação do profissional (escrita ou transcrita do áudio) fica no histórico do laudo.
+        descricao = persist.get("descricao_usuario") or ""
+        bloco = f"Avaliação do profissional: {result['avaliacao']}"
+        persist = {**persist, "descricao_usuario": f"{descricao} | {bloco}" if descricao else bloco}
     analise_id = salvar_analise(
         tipo_exame=result["exam_type"],
         analise_completa=result["analysis"],
@@ -793,6 +798,10 @@ def salvar_analise_com_imagens(
     )
     if not analise_id:
         return None
+    # Raciocínio clínico (core/raciocinio.py): o texto ao paciente já deixa
+    # pronto o "Relatório para o paciente" deste laudo.
+    if result.get("texto_paciente") and persist.get("cliente_id"):
+        salvar_relatorio_paciente(analise_id, persist["cliente_id"], result["texto_paciente"])
     for ordem, (raw_bytes, mime) in enumerate(images, 1):
         meta = image_meta[ordem - 1] if ordem - 1 < len(image_meta) else {}
         salvar_imagem_exame(

@@ -43,6 +43,7 @@ O **MedAI Analyzer** (plataforma Three Health) analisa imagens de exames ortopé
 - **Tela Hoje** (`/hoje`): reavaliações do dia, metas que o último exame moveu e laudos da semana sem validação; **busca única** (`/busca`) por paciente, CPF, exame ou achado; prontuário do paciente em **CSV**
 - **Leitura incerta em amarelo**: a extração declara dúvida por item e checagens pegam vírgula/unidade/lado improváveis; painel laboratorial com filtro "só alterados" e painéis normais recolhidos
 - **Chave do prontuário**: rotação sem perda (`PRONTUARIO_ENCRYPTION_KEYS_ANTIGAS`), verificação e impressão digital (`python -m scripts.prontuario_chaves`)
+- **Raciocínio clínico por áudio**: o fisioterapeuta manda o exame e grava (ou escreve) a avaliação que já faria — onde dói, testes positivos, função, objetivo do paciente. Recebe no topo do laudo o raciocínio pronto: o que o exame mostra, se bate com a clínica (concordante, parcial ou discordante, com achados provavelmente incidentais), sinais de alerta, o que ainda considerar, a conduta pela evidência (citando só os artigos do PubMed do próprio laudo) e um texto simples para o paciente, que também já preenche o "Relatório para o paciente". O áudio é gravado no navegador, transcrito pelo Gemini e não fica guardado (`core/raciocinio.py`, `static/avaliacao-audio.js`)
 - **Laudo em inglês** para profissionais de fora do Brasil: o profissional escolhe o idioma no envio (Português (Brasil) ou English). A análise é a mesma; o laudo pronto, os achados marcados e o painel laboratorial são traduzidos no fim, com etiquetas [STRONG]/[MODERATE], PDF com rótulos e aviso legal em inglês, e a explicação para o paciente e o parecer de correlação escritos direto no idioma (`core/idioma.py`)
 - **Operação**: cache compartilhado no Redis (análises e PubMed), alerta de erros de IA (`core/ai_monitor.py`), fila prioritária para plano pago com retentativa (`python -m scripts.reprocessar_fila`) e testes de ponta a ponta no navegador (`e2e/`, `pytest e2e`)
 
@@ -308,7 +309,9 @@ curl -X POST http://localhost:5000/api/analyze \
   -H "X-API-Key: sua_chave_de_acesso" \
   -F "exam_image=@/caminho/para/exame.jpg" \
   -F "description=Ressonância magnética do joelho direito" \
-  -F "laudo_idioma=en"   # opcional: pt-BR (padrão) ou en
+  -F "laudo_idioma=en" \   # opcional: pt-BR (padrão) ou en
+  -F "clinical_evaluation=Dor anterior há 3 meses, Clarke +, quer voltar a correr" \
+  -F "evaluation_audio=@avaliacao.m4a"   # opcionais: avaliação escrita e/ou em áudio
 ```
 
 **Resposta de exemplo:**
