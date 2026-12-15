@@ -103,11 +103,13 @@ class BancoFalso:
     def buscar_uso_institucional(self, instituicao_id, mes):
         return [dict(v) for (i, m, _), v in self.uso.items() if i == instituicao_id and m == mes]
 
-    def listar_convites_pendentes(self, limite, instituicao_id=None):
+    def listar_convites_pendentes(self, limite, instituicao_id=None, hoje=None):
         if not self.disponivel:
             return None
+        dia = date.fromisoformat(hoje) if hoje else None
         pendentes = [m for m in self.membros if m["ativo"] and not m.get("convite_enviado_em")
-                     and (instituicao_id is None or m["instituicao_id"] == instituicao_id)]
+                     and (instituicao_id is None or m["instituicao_id"] == instituicao_id)
+                     and (dia is None or institucional.em_vigencia(self.instituicoes[m["instituicao_id"]], dia))]
         return [{**m, "instituicoes": dict(self.instituicoes[m["instituicao_id"]])} for m in pendentes[:limite]]
 
     def marcar_convites_enviados(self, ids):
@@ -452,13 +454,29 @@ def test_convites_vao_so_para_pendentes_ativos_dentro_da_vigencia(banco, smtp):
 
     resultado = institucional.enviar_convites("https://app.teste", 100)
 
-    assert resultado == {"enviados": 1, "falhas": 1, "fora_da_vigencia": 1}
+    assert resultado == {"enviados": 1, "falhas": 1, "fora_da_vigencia": 0}  # filtrado antes do limite
     assert sorted(to for to, _, _ in smtp) == ["ana@uni.edu.br", "falha@uni.edu.br"]
     _, assunto, corpo = next(e for e in smtp if e[0] == "ana@uni.edu.br")
     assert "Unoesc Fisioterapia" in assunto
     assert "https://app.teste/acesso?email=ana%40uni.edu.br" in corpo
     marcados = {m["email"] for m in banco.membros if m.get("convite_enviado_em")}
     assert marcados == {"ana@uni.edu.br", "ja@uni.edu.br"}  # falha fica pendente para a próxima rodada
+
+
+def test_contrato_encerrado_nao_trava_o_lote_do_cron(banco, smtp):
+    for i in range(3):  # os pendentes mais antigos são de um contrato que ainda não começou
+        banco.membro(f"futuro{i}@outra.edu.br", instituicao_id=OUTRA)
+    banco.instituicoes[OUTRA]["vigencia_inicio"] = (institucional.hoje() + timedelta(days=5)).isoformat()
+    banco.membro("ana@uni.edu.br")
+
+    assert institucional.enviar_convites("https://app.teste", 2)["enviados"] == 1
+    assert [to for to, _, _ in smtp] == ["ana@uni.edu.br"]
+
+
+def test_poll_publico_do_trial_continua_limitado_por_ip(client):
+    status = [client.get("/trial/analyze/status/x", headers={"Cookie": f"{security.PREMIUM_COOKIE}=forjado{i}"}).status_code
+              for i in range(65)]
+    assert 429 in status
 
 
 def test_coordenacao_envia_convites_em_lotes(client, banco, smtp, monkeypatch):
