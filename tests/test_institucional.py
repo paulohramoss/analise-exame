@@ -103,6 +103,19 @@ class BancoFalso:
     def buscar_uso_institucional(self, instituicao_id, mes):
         return [dict(v) for (i, m, _), v in self.uso.items() if i == instituicao_id and m == mes]
 
+    def listar_convites_pendentes(self, limite, instituicao_id=None):
+        if not self.disponivel:
+            return None
+        pendentes = [m for m in self.membros if m["ativo"] and not m.get("convite_enviado_em")
+                     and (instituicao_id is None or m["instituicao_id"] == instituicao_id)]
+        return [{**m, "instituicoes": dict(self.instituicoes[m["instituicao_id"]])} for m in pendentes[:limite]]
+
+    def marcar_convites_enviados(self, ids):
+        for m in self.membros:
+            if m["id"] in ids:
+                m["convite_enviado_em"] = "2026-12-16T12:00:00+00:00"
+        return True
+
     def buscar_cliente_id_por_email(self, email):
         return self.clientes.get(email, {}).get("id")
 
@@ -123,6 +136,7 @@ def banco(monkeypatch):
         "buscar_membro_institucional", "listar_membros_institucionais", "contar_membros_institucionais",
         "salvar_membros_institucionais", "alterar_membro_institucional", "registrar_uso_institucional",
         "buscar_uso_institucional", "buscar_cliente_id_por_email", "upsert_cliente", "buscar_sessao_cliente",
+        "listar_convites_pendentes", "marcar_convites_enviados",
     ):
         monkeypatch.setattr(db, nome, getattr(falso, nome))
     monkeypatch.setattr(db, "buscar_pagamento_confirmado_por_email", lambda email, **_: None)
@@ -412,6 +426,108 @@ def test_admin_recusa_vigencia_invertida(client, banco):
 def test_paginas_de_admin_exigem_admin(client, banco):
     assert client.get("/admin/instituicoes").status_code == 403
     assert client.get(f"/admin/instituicoes/{INST}").status_code == 403
+
+
+# ── Convites por e-mail ───────────────────────────────────────────────────────
+
+@pytest.fixture()
+def smtp(monkeypatch):
+    from core import mailer
+
+    enviados = []
+    monkeypatch.setenv("SMTP_HOST", "smtp.teste")
+    monkeypatch.setenv("SMTP_FROM", "noreply@teste")
+    monkeypatch.setenv("APP_BASE_URL", "https://app.teste")
+    monkeypatch.setattr(mailer, "send_email", lambda to, subject, body, headers=None: enviados.append((to, subject, body)) or to != "falha@uni.edu.br")
+    return enviados
+
+
+def test_convites_vao_so_para_pendentes_ativos_dentro_da_vigencia(banco, smtp):
+    banco.membro("ana@uni.edu.br", campus="Videira")
+    banco.membro("ja@uni.edu.br")["convite_enviado_em"] = "2026-12-01T00:00:00+00:00"
+    banco.membro("saiu@uni.edu.br", ativo=False)
+    banco.membro("falha@uni.edu.br")
+    banco.membro("futuro@outra.edu.br", instituicao_id=OUTRA)
+    banco.instituicoes[OUTRA]["vigencia_inicio"] = (institucional.hoje() + timedelta(days=5)).isoformat()
+
+    resultado = institucional.enviar_convites("https://app.teste", 100)
+
+    assert resultado == {"enviados": 1, "falhas": 1, "fora_da_vigencia": 1}
+    assert sorted(to for to, _, _ in smtp) == ["ana@uni.edu.br", "falha@uni.edu.br"]
+    _, assunto, corpo = next(e for e in smtp if e[0] == "ana@uni.edu.br")
+    assert "Unoesc Fisioterapia" in assunto
+    assert "https://app.teste/acesso?email=ana%40uni.edu.br" in corpo
+    marcados = {m["email"] for m in banco.membros if m.get("convite_enviado_em")}
+    assert marcados == {"ana@uni.edu.br", "ja@uni.edu.br"}  # falha fica pendente para a próxima rodada
+
+
+def test_coordenacao_envia_convites_em_lotes(client, banco, smtp, monkeypatch):
+    monkeypatch.setattr(institucional, "CONVITES_POR_CLIQUE", 2)
+    banco.membro("coord@uni.edu.br", papel="coordenador")["convite_enviado_em"] = "2026-12-01T00:00:00+00:00"
+    for i in range(3):
+        banco.membro(f"a{i}@uni.edu.br")
+    banco.membro("outra@outra.edu.br", instituicao_id=OUTRA)
+    _sessao(client, banco, "coord@uni.edu.br")
+
+    html = client.get("/instituicao").get_data(as_text=True)
+    assert "<strong>3</strong> membro(s)" in html and "Enviar convites (2 agora)" in html
+
+    resp = client.post(f"/instituicao/{INST}/convites")
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/instituicao#convites")
+    assert len(smtp) == 2
+    client.post(f"/instituicao/{INST}/convites")
+    assert sorted(to for to, _, _ in smtp) == ["a0@uni.edu.br", "a1@uni.edu.br", "a2@uni.edu.br"]
+    assert client.post(f"/instituicao/{OUTRA}/convites").status_code == 404
+
+
+def test_sem_smtp_painel_mostra_aviso_pronto_e_nao_envia(client, banco, monkeypatch):
+    monkeypatch.setenv("SMTP_HOST", "")
+    banco.membro("coord@uni.edu.br", papel="coordenador")
+    banco.membro("ana@uni.edu.br")
+    _sessao(client, banco, "coord@uni.edu.br")
+
+    html = client.get("/instituicao").get_data(as_text=True)
+    assert "ainda não está configurado" in html and "/acesso com o e-mail institucional" in html
+
+    client.post(f"/instituicao/{INST}/convites")
+    assert not any(m.get("convite_enviado_em") for m in banco.membros)
+
+
+def test_cron_de_convites_exige_segredo(client, banco, smtp, monkeypatch):
+    banco.membro("ana@uni.edu.br")
+    monkeypatch.delenv("CRON_SECRET", raising=False)
+    assert client.get("/cron/convites").status_code == 503
+    monkeypatch.setenv("CRON_SECRET", "s3gredo")
+    assert client.get("/cron/convites", headers={"Authorization": "Bearer errado"}).status_code == 401
+    resp = client.get("/cron/convites", headers={"Authorization": "Bearer s3gredo"})
+    assert resp.status_code == 200 and resp.get_json()["enviados"] == 1
+
+
+def test_acesso_vem_com_email_do_convite(client):
+    html = client.get("/acesso?email=ana%40uni.edu.br").get_data(as_text=True)
+    assert 'value="ana@uni.edu.br"' in html
+
+
+# ── Carga: turma no mesmo IP e franquia entre instâncias ──────────────────────
+
+def test_turma_atras_do_mesmo_ip_nao_divide_o_limite_de_login(client, banco, monkeypatch):
+    monkeypatch.setattr(db, "buscar_senha_hash_cliente", lambda email: generate_password_hash("senha-forte-123"))
+    for i in range(15):
+        banco.membro(f"a{i}@uni.edu.br")
+    status = [client.post("/login", data={"email": f"a{i}@uni.edu.br", "senha": "senha-forte-123"}).status_code
+              for i in range(15)]
+    assert status.count(302) == 15
+    erradas = [client.post("/login", data={"email": "a0@uni.edu.br", "senha": "errada"}).status_code for _ in range(12)]
+    assert 429 in erradas  # o limite por conta continua valendo
+
+
+def test_franquia_com_bloqueio_le_o_uso_atual_sem_cache(banco):
+    banco.membro("a@uni.edu.br")
+    contexto = {"instituicao_id": INST, "campus": "Joaçaba", "bloquear_excedente": True}
+    assert institucional.franquia_esgotada(contexto) is False
+    # outra instância da Vercel registrou os laudos: este processo não viu
+    banco.registrar_uso_institucional(INST, institucional.mes_corrente().isoformat(), "Joaçaba", 10, 0)
+    assert institucional.franquia_esgotada(contexto) is True
 
 
 # ── Migration ─────────────────────────────────────────────────────────────────

@@ -239,14 +239,15 @@ def franquia_esgotada(contexto: dict | None) -> bool:
     """True se o contrato bloqueia o excedente e a franquia do mês acabou."""
     if not contexto or not contexto.get("bloquear_excedente"):
         return False
+    # Lido sempre do banco, sem o cache de 60s: com o cache, a turma inteira
+    # passava do limite no minuto em que a franquia acabava. Sobra só a corrida
+    # dos envios que já estão em andamento (ver scripts/carga_institucional.py).
     instituicao_id = contexto["instituicao_id"]
-    resumo = _resumo_cache.get(instituicao_id)
-    if resumo is None or resumo["mes"] != mes_corrente():
-        instituicao = db.buscar_instituicao(instituicao_id)
-        if not instituicao:
-            return False  # sem como conferir: não bloqueia a aula por falha do banco
-        resumo = resumo_mes(instituicao)
-        _resumo_cache.set(instituicao_id, resumo)
+    instituicao = db.buscar_instituicao(instituicao_id)
+    if not instituicao:
+        return False  # sem como conferir: não bloqueia a aula por falha do banco
+    resumo = resumo_mes(instituicao)
+    _resumo_cache.set(instituicao_id, resumo)
     return resumo["laudos"] >= resumo["franquia"]
 
 
@@ -346,3 +347,97 @@ def ler_lista_membros(texto: str, papel_padrao: str = "aluno", campus_padrao: st
         if len(membros) > MAX_MEMBROS_POR_ENVIO:
             return [], [f"No máximo {MAX_MEMBROS_POR_ENVIO} pessoas por envio. Divida a lista."]
     return list(membros.values()), erros
+
+
+# ── Convite por e-mail ────────────────────────────────────────────────────────
+#
+# A coordenação inclui a turma e manda o convite pelo painel (um lote por
+# clique); o cron diário /cron/convites manda o que sobrar. O convite só leva o
+# link de /acesso com o e-mail preenchido: o link de senha (24h) sai de lá, na
+# hora em que o aluno pede — um convite lido dias depois continua valendo.
+
+CONVITES_POR_CLIQUE = int(os.environ.get("CONVITES_POR_CLIQUE", "40"))
+CONVITES_POR_CRON = int(os.environ.get("CONVITES_POR_CRON", "400"))
+_CONVITES_PARALELOS = max(1, int(os.environ.get("CONVITES_PARALELOS", "5")))
+
+
+def link_de_acesso(base_url: str, email: str = "") -> str:
+    from urllib.parse import quote
+
+    base = f"{base_url.rstrip('/')}/acesso"
+    return f"{base}?email={quote(email)}" if email else base
+
+
+def texto_convite(membro: dict, instituicao: dict, base_url: str) -> tuple[str, str]:
+    """Assunto e corpo do e-mail de convite."""
+    nome = (membro.get("nome") or "").split(" ")[0] or "Olá"
+    instituicao_nome = instituicao.get("nome") or "sua instituição"
+    papel = PAPEL_ROTULO.get(membro.get("papel"), "membro").lower()
+    fim = ler_data(instituicao.get("vigencia_fim"))
+    validade = f" O acesso vale até {fim.strftime('%d/%m/%Y')}." if fim else ""
+    assunto = f"{instituicao_nome}: seu acesso ao Three Health foi liberado"
+    corpo = (
+        f"{nome},\n\n"
+        f"A coordenação de {instituicao_nome} liberou seu acesso ({papel}) ao Three Health, "
+        f"a plataforma de análise de exames de imagem com IA usada no curso.{validade}\n\n"
+        "Para entrar:\n"
+        f"1. Abra {link_de_acesso(base_url, membro.get('email', ''))}\n"
+        f"2. Confirme o e-mail ({membro.get('email', '')}) e toque em \"Verificar e liberar acesso\".\n"
+        "3. Abra o link que chega na sua caixa de entrada (vale por 24 horas) e crie sua senha.\n\n"
+        "Depois disso, é só entrar pelo login com e-mail e senha, no computador ou no celular.\n\n"
+        "Não esperava este e-mail? Fale com a coordenação do seu curso.\n\n"
+        "Three Health"
+    )
+    return assunto, corpo
+
+
+def texto_aviso_turma(instituicao: dict, base_url: str) -> str:
+    """Aviso para a coordenação colar no grupo da turma ou no AVA (sem e-mail)."""
+    return (
+        f"Pessoal, o acesso ao Three Health pela {instituicao.get('nome') or 'instituição'} está liberado. "
+        f"Entrem em {link_de_acesso(base_url)} com o e-mail institucional que a coordenação cadastrou, "
+        "abram o link que chega por e-mail e criem a senha. Qualquer problema, falem com a coordenação."
+    )
+
+
+def enviar_convites(base_url: str, limite: int, instituicao_id: str | None = None) -> dict:
+    """Envia até `limite` convites pendentes e marca os que o servidor de e-mail aceitou.
+
+    Pula (sem marcar) membros de instituição inativa ou fora da vigência: o
+    convite sai quando o contrato começar.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core import mailer
+
+    resultado = {"enviados": 0, "falhas": 0, "fora_da_vigencia": 0}
+    if not mailer.is_configured() or not base_url:
+        resultado["erro"] = "smtp"
+        return resultado
+    pendentes = db.listar_convites_pendentes(limite, instituicao_id)
+    if pendentes is None:
+        resultado["erro"] = "banco"
+        return resultado
+
+    validos = []
+    for membro in pendentes:
+        instituicao = membro.get("instituicoes") or {}
+        if instituicao.get("ativa") and em_vigencia(instituicao):
+            validos.append((membro, instituicao))
+        else:
+            resultado["fora_da_vigencia"] += 1
+
+    def _enviar(item) -> str | None:
+        membro, instituicao = item
+        assunto, corpo = texto_convite(membro, instituicao, base_url)
+        return membro["id"] if mailer.send_email(membro["email"], assunto, corpo) else None
+
+    with ThreadPoolExecutor(max_workers=_CONVITES_PARALELOS) as pool:
+        enviados = [membro_id for membro_id in pool.map(_enviar, validos) if membro_id]
+    if enviados:
+        db.marcar_convites_enviados(enviados)
+    resultado["enviados"] = len(enviados)
+    resultado["falhas"] = len(validos) - len(enviados)
+    if resultado["falhas"]:
+        logger.warning("Convites institucionais: %d falharam no SMTP", resultado["falhas"])
+    return resultado

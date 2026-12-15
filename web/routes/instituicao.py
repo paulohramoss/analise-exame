@@ -7,19 +7,23 @@
 - /instituicao/<id>/membros/<m>    ativar/desativar um membro
 - /instituicao/<id>/uso.csv        uso do mês por campus (faturamento)
 - /instituicao/<id>/membros.csv    lista de membros
+- /instituicao/<id>/convites       envia um lote de convites por e-mail (pendentes)
+- /cron/convites                   envio diário dos convites que sobraram (Vercel cron)
 
 A coordenação só enxerga a própria instituição; custo de IA (USD) só o admin vê.
 """
 
 import csv
+import hmac
 import io
 import logging
+import os
 from datetime import date
 
-from flask import Blueprint, Response, abort, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
-from core import db, institucional
-from web import security
+from core import db, institucional, mailer
+from web import accounts, security
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +70,8 @@ def _render_painel(instituicao: dict, *, admin: bool):
     busca = request.args.get("q", "").strip().lower()
     membros = db.listar_membros_institucionais(instituicao["id"])
     campi = sorted({m.get("campus") or "" for m in membros} - {""}, key=str.lower)
+    convites_pendentes = sum(1 for m in membros if m.get("ativo") and not m.get("convite_enviado_em"))
+    base_url = accounts.app_base_url() or request.host_url.rstrip("/")
     if campus:
         membros = [m for m in membros if (m.get("campus") or "") == campus]
     if busca:
@@ -85,6 +91,10 @@ def _render_painel(instituicao: dict, *, admin: bool):
         papeis=institucional.PAPEIS,
         papel_rotulo=institucional.PAPEL_ROTULO,
         meu_email=g.get("user_email") or "",
+        convites_pendentes=convites_pendentes,
+        convites_por_clique=institucional.CONVITES_POR_CLIQUE,
+        email_configurado=mailer.is_configured() and bool(accounts.app_base_url()),
+        aviso_turma=institucional.texto_aviso_turma(instituicao, base_url),
     )
 
 
@@ -133,8 +143,8 @@ def incluir_membros(instituicao_id: str):
     institucional.esquecer_contexto(instituicao_id)
     if gravados:
         flash(
-            f"{gravados} pessoa(s) incluída(s) ou atualizada(s). Cada uma entra em /acesso com o próprio e-mail "
-            "para criar a senha.",
+            f"{gravados} pessoa(s) incluída(s) ou atualizada(s). Agora envie os convites por e-mail "
+            "(ou o aviso pronto para a turma): cada um entra em /acesso com o próprio e-mail para criar a senha.",
             "success",
         )
     elif membros:
@@ -163,6 +173,52 @@ def alterar_membro(instituicao_id: str, membro_id: str):
     institucional.esquecer_contexto(instituicao_id, membro.get("email"))
     flash(f"{membro.get('email')} {'reativado' if ativo else 'removido: o acesso acaba em até 1 minuto'}.", "success")
     return _voltar(instituicao_id)
+
+
+@bp.route("/instituicao/<instituicao_id>/convites", methods=["POST"])
+@security.premium_required
+def enviar_convites(instituicao_id: str):
+    """Envia um lote de convites aos membros que ainda não receberam (um lote por clique)."""
+    instituicao = _instituicao_ou_404(instituicao_id)
+    if not instituicao.get("ativa") or not institucional.em_vigencia(instituicao):
+        flash("O contrato não está em vigência: os convites saem quando ele começar.", "error")
+        return _voltar(instituicao_id)
+    resultado = institucional.enviar_convites(
+        accounts.app_base_url(), institucional.CONVITES_POR_CLIQUE, instituicao_id
+    )
+    if resultado.get("erro") == "smtp":
+        logger.error("Convites institucionais indisponíveis: configure SMTP_HOST/SMTP_FROM e APP_BASE_URL.")
+        flash("O envio de e-mail não está configurado. Use o aviso pronto para a turma, logo abaixo.", "error")
+    elif resultado.get("erro") == "banco":
+        flash("Não foi possível ler a lista de convites agora. Tente novamente.", "error")
+    elif not resultado["enviados"] and not resultado["falhas"]:
+        flash("Todos os membros ativos já receberam o convite.", "success")
+    else:
+        if resultado["enviados"]:
+            flash(f"{resultado['enviados']} convite(s) enviado(s).", "success")
+        if resultado["falhas"]:
+            flash(f"{resultado['falhas']} convite(s) não saíram agora; tente de novo em alguns minutos.", "error")
+    return redirect(url_for(
+        "instituicao.admin_detalhe" if g.get("is_admin") else "instituicao.painel",
+        **({"instituicao_id": instituicao_id} if g.get("is_admin") else {}),
+        _anchor="convites",
+    ))
+
+
+@bp.route("/cron/convites")
+def cron_convites():
+    """Envio diário dos convites pendentes de todas as instituições (vercel.json).
+
+    Chamado pelo cron da Vercel com `Authorization: Bearer <CRON_SECRET>`.
+    Sem CRON_SECRET a rota fica desligada.
+    """
+    segredo = os.environ.get("CRON_SECRET", "").strip()
+    if not segredo:
+        return jsonify({"error": "CRON_SECRET não configurado."}), 503
+    recebido = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(recebido.encode("utf-8"), f"Bearer {segredo}".encode("utf-8")):
+        return jsonify({"error": "Unauthorized"}), 401
+    return jsonify(institucional.enviar_convites(accounts.app_base_url(), institucional.CONVITES_POR_CRON))
 
 
 def _csv(nome: str, linhas: list[tuple]) -> Response:
@@ -202,10 +258,11 @@ def exportar_uso(instituicao_id: str):
 @security.premium_required
 def exportar_membros(instituicao_id: str):
     _instituicao_ou_404(instituicao_id)
-    linhas = [("email", "nome", "papel", "campus", "ativo")]
+    linhas = [("email", "nome", "papel", "campus", "ativo", "convite_enviado_em")]
     for m in db.listar_membros_institucionais(instituicao_id):
+        convite = institucional.ler_data(m.get("convite_enviado_em"))
         linhas.append((m.get("email") or "", m.get("nome") or "", m.get("papel") or "", m.get("campus") or "",
-                       "sim" if m.get("ativo") else "nao"))
+                       "sim" if m.get("ativo") else "nao", convite.isoformat() if convite else ""))
     return _csv("membros.csv", linhas)
 
 

@@ -36,6 +36,10 @@
     {
       "path": "/cron/lembretes",
       "schedule": "0 11 * * *"
+    },
+    {
+      "path": "/cron/convites",
+      "schedule": "0 12 * * *"
     }
   ]
 }

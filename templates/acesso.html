@@ -42,9 +42,9 @@
   {% endwith %}
 
   <form method="POST" action="/acesso/verificar" id="acesso-form">
-    <label for="email">E-mail da compra</label>
+    <label for="email">E-mail da compra ou da instituição</label>
     <input type="email" id="email" name="email" placeholder="seu@email.com"
-           required autocomplete="email" autofocus>
+           value="{{ request.args.get('email', '')[:254] }}" required autocomplete="email" autofocus>
 
     <button type="submit" class="btn-primary btn-block" id="btn-acesso">
       Verificar e liberar acesso

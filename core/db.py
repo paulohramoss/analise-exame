@@ -1896,7 +1896,7 @@ _CAMPOS_INSTITUICAO = (
     "id, nome, cnpj, franquia_por_aluno, preco_aluno_mes, preco_excedente, "
     "bloquear_excedente, vigencia_inicio, vigencia_fim, ativa, created_at"
 )
-_CAMPOS_MEMBRO = "id, instituicao_id, email, nome, papel, campus, ativo, created_at"
+_CAMPOS_MEMBRO = "id, instituicao_id, email, nome, papel, campus, ativo, created_at, convite_enviado_em"
 _LOTE_MEMBROS = 500
 
 
@@ -2056,6 +2056,41 @@ def alterar_membro_institucional(instituicao_id: str, membro_id: str, ativo: boo
     except Exception:
         logger.exception("Erro em alterar_membro_institucional")
         return None
+
+
+def listar_convites_pendentes(limite: int, instituicao_id: str | None = None) -> list[dict] | None:
+    """Membros ativos que ainda não receberam o convite por e-mail, com o contrato da instituição."""
+    db = _get_client()
+    if not db or limite <= 0:
+        return None
+    try:
+        query = (
+            db.table("instituicao_membros")
+            .select(f"{_CAMPOS_MEMBRO}, instituicoes(nome, ativa, vigencia_inicio, vigencia_fim)")
+            .eq("ativo", True)
+            .is_("convite_enviado_em", "null")
+        )
+        if instituicao_id:
+            query = query.eq("instituicao_id", instituicao_id)
+        return query.order("created_at").limit(limite).execute().data or []
+    except Exception:
+        logger.exception("Erro em listar_convites_pendentes (migration de convites aplicada?)")
+        return None
+
+
+def marcar_convites_enviados(membro_ids: list[str]) -> bool:
+    db = _get_client()
+    if not db or not membro_ids:
+        return False
+    agora = datetime.now(timezone.utc).isoformat()
+    try:
+        for inicio in range(0, len(membro_ids), _LOTE_MEMBROS):
+            lote = membro_ids[inicio:inicio + _LOTE_MEMBROS]
+            db.table("instituicao_membros").update({"convite_enviado_em": agora}).in_("id", lote).execute()
+        return True
+    except Exception:
+        logger.exception("Erro em marcar_convites_enviados")
+        return False
 
 
 def registrar_uso_institucional(instituicao_id: str, mes: str, campus: str, laudos: int, custo_usd: float) -> bool:
