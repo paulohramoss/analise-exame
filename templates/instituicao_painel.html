@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ instituicao.nome }} — Three Health</title>
+    {% import "_layout.html" as layout %}
+    {{ layout.head_assets() }}
+    <link rel="stylesheet" href="{{ static_url('style.css') }}">
+    <link rel="stylesheet" href="{{ static_url('prontuario.css') }}">
+    <style>
+        .inst-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+        .inst-head h1 { margin: 0 0 .3rem; }
+        .inst-head p { margin: 0; color: var(--text-muted); font-size: .9rem; }
+        .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+        .kpi { padding: .9rem 1rem; }
+        .kpi .label { font-size: .75rem; font-weight: 800; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+        .kpi .value { font-size: 1.5rem; font-weight: 800; margin-top: .2rem; font-variant-numeric: tabular-nums; }
+        .kpi .hint { font-size: .8rem; color: var(--text-muted); }
+        .meter { height: 10px; border-radius: 999px; background: var(--border); overflow: hidden; margin: .4rem 0 .2rem; }
+        .meter > span { display: block; height: 100%; background: var(--primary); }
+        .meter.is-over > span { background: var(--danger-dark); }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
+        th, td { padding: .5rem .6rem; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+        th:first-child, td:first-child, td.text, th.text { text-align: left; }
+        th { font-size: .75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+        tr.is-inactive td { color: var(--text-muted); text-decoration: line-through; }
+        tr.is-inactive td form { text-decoration: none; }
+        .section { margin-bottom: 1.25rem; }
+        .section h2 { margin-top: 0; }
+        .toolbar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .75rem; }
+        .toolbar select, .toolbar input { padding: .45rem .6rem; border: 1.5px solid var(--border); border-radius: 8px; font-family: inherit; }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; }
+        .note { font-size: .82rem; color: var(--text-muted); }
+        textarea.lista { width: 100%; min-height: 120px; font-family: ui-monospace, monospace; font-size: .85rem; }
+        .inline-form { display: inline; }
+        .btn-link { background: none; border: 0; color: var(--primary); font: inherit; font-weight: 700; cursor: pointer; padding: 0; }
+        .btn-link.is-danger { color: var(--danger-dark); }
+        .badge-off { color: var(--danger-dark); font-weight: 800; }
+    </style>
+</head>
+<body>
+    {% call layout.site_header() %}
+        {{ layout.app_nav("" if admin else "instituicao") }}
+    {% endcall %}
+
+    <main class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">
+                    {{ layout.icon('x-circle' if category == 'error' else 'check-circle') }}
+                    {{ message }}
+                </div>
+            {% endfor %}
+        {% endwith %}
+
+        <div class="inst-head">
+            <div>
+                {% if admin %}<p><a href="{{ url_for('instituicao.admin_lista') }}">← Instituições</a></p>{% endif %}
+                <h1>{{ instituicao.nome }}</h1>
+                <p>
+                    Contrato de {{ instituicao.vigencia_inicio | date_br }}
+                    a {{ instituicao.vigencia_fim | date_br }}
+                    {% if not em_vigencia %}— <span class="badge-off">sem acesso (contrato inativo ou fora da vigência)</span>{% endif %}
+                    · {{ instituicao.franquia_por_aluno }} laudos por aluno/mês, somados entre todos os campi
+                    {% if instituicao.bloquear_excedente %}· análises param quando a franquia acaba{% else %}· excedente cobrado por laudo{% endif %}
+                </p>
+            </div>
+            <form method="GET" class="toolbar">
+                <label for="mes" class="note">Mês</label>
+                <select id="mes" name="mes" onchange="this.form.submit()">
+                    {% for m in meses %}
+                        <option value="{{ m.strftime('%Y-%m') }}"{{ ' selected' if m == mes }}>{{ m.strftime('%m/%Y') }}</option>
+                    {% endfor %}
+                </select>
+                <noscript><button class="btn-secondary">Ver</button></noscript>
+            </form>
+        </div>
+
+        {% set over = resumo.laudos > resumo.franquia %}
+        <div class="kpis">
+            <div class="card kpi">
+                <div class="label">Laudos no mês</div>
+                <div class="value">{{ resumo.laudos }} <small class="hint">/ {{ resumo.franquia }}</small></div>
+                <div class="meter{{ ' is-over' if over }}" role="img" aria-label="{{ resumo.percentual }}% da franquia usada"><span style="width: {{ [resumo.percentual, 100] | min }}%"></span></div>
+                <div class="hint">{{ resumo.percentual | string | replace('.', ',') }}% da franquia</div>
+            </div>
+            <div class="card kpi"><div class="label">Alunos ativos</div><div class="value">{{ resumo.alunos }}</div><div class="hint">somam franquia</div></div>
+            <div class="card kpi"><div class="label">Professores e coordenação</div><div class="value">{{ resumo.professores + resumo.coordenadores }}</div><div class="hint">sem custo</div></div>
+            <div class="card kpi"><div class="label">Excedente</div><div class="value">{{ resumo.excedente }}</div><div class="hint">{{ resumo.valor_excedente | brl }}</div></div>
+            <div class="card kpi"><div class="label">Valor de referência do mês</div><div class="value">{{ resumo.valor_total | brl }}</div><div class="hint">alunos × {{ instituicao.preco_aluno_mes | brl }} + excedente</div></div>
+            {% if admin %}
+            <div class="card kpi"><div class="label">Custo de IA (interno)</div><div class="value">US$ {{ '%.2f' | format(resumo.custo_usd) }}</div><div class="hint">US$ {{ '%.3f' | format(resumo.custo_usd / resumo.laudos if resumo.laudos else 0) }}/laudo</div></div>
+            {% endif %}
+        </div>
+
+        <section class="card section">
+            <div class="toolbar" style="justify-content: space-between;">
+                <h2 style="margin:0;">Uso por campus</h2>
+                <a class="btn-secondary" href="{{ url_for('instituicao.exportar_uso', instituicao_id=instituicao.id, mes=mes.strftime('%Y-%m')) }}">Baixar CSV</a>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th class="text">Campus</th><th>Alunos</th><th>Professores</th><th>Franquia do campus</th><th>Laudos</th>{% if admin %}<th>Custo IA (US$)</th>{% endif %}</tr></thead>
+                    <tbody>
+                    {% for c in resumo.campi %}
+                        <tr>
+                            <td class="text">{{ c.campus or '(sem campus)' }}</td>
+                            <td>{{ c.alunos }}</td><td>{{ c.professores }}</td><td>{{ c.franquia }}</td><td>{{ c.laudos }}</td>
+                            {% if admin %}<td>{{ '%.2f' | format(c.custo_usd) }}</td>{% endif %}
+                        </tr>
+                    {% else %}
+                        <tr><td class="text" colspan="6">Nenhum membro ou laudo ainda.</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <p class="note">A franquia é uma só para a instituição: um campus pode usar mais que a parte dele enquanto o total couber.</p>
+        </section>
+
+        <section class="card section">
+            <h2>Incluir alunos e professores</h2>
+            <form method="POST" class="pt-form" action="{{ url_for('instituicao.incluir_membros', instituicao_id=instituicao.id) }}" enctype="multipart/form-data">
+                <div class="grid-2">
+                    <div class="pt-field">
+                        <label for="arquivo">Planilha (CSV)</label>
+                        <input type="file" id="arquivo" name="arquivo" accept=".csv,.txt,text/csv">
+                    </div>
+                    <div class="pt-field">
+                        <label for="papel_padrao">Papel (quando a planilha não informa)</label>
+                        <select id="papel_padrao" name="papel_padrao">
+                            {% for p in papeis if admin or p != 'coordenador' %}
+                                <option value="{{ p }}">{{ papel_rotulo[p] }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="pt-field">
+                        <label for="campus_padrao">Campus (quando a planilha não informa)</label>
+                        <input type="text" id="campus_padrao" name="campus_padrao" maxlength="80" list="campi-lista" placeholder="Ex.: Joaçaba">
+                        <datalist id="campi-lista">{% for c in campi %}<option value="{{ c }}">{% endfor %}</datalist>
+                    </div>
+                </div>
+                <div class="pt-field">
+                    <label for="lista">… ou cole a lista (um por linha)</label>
+                    <textarea class="lista" id="lista" name="lista" placeholder="email;nome;papel;campus&#10;ana@aluno.edu.br;Ana Souza;aluno;Joaçaba&#10;prof.carlos@edu.br;Carlos Lima;professor;Chapecó"></textarea>
+                </div>
+                <p class="note">
+                    Colunas aceitas: <strong>email</strong> (obrigatória), nome, papel (aluno, professor{% if admin %}, coordenador{% endif %}) e campus, separadas por ; ou ,.
+                    E-mail que já está na lista é atualizado e reativado. Depois de incluídos, cada um entra em
+                    <strong>/acesso</strong> com o próprio e-mail para criar a senha.
+                </p>
+                <button type="submit" class="btn-primary">Incluir</button>
+            </form>
+        </section>
+
+        <section class="card section" id="membros">
+            <div class="toolbar" style="justify-content: space-between;">
+                <h2 style="margin:0;">Membros ({{ membros | length }})</h2>
+                <a class="btn-secondary" href="{{ url_for('instituicao.exportar_membros', instituicao_id=instituicao.id) }}">Baixar CSV</a>
+            </div>
+            <form method="GET" class="toolbar" action="#membros">
+                <input type="hidden" name="mes" value="{{ mes.strftime('%Y-%m') }}">
+                <select name="campus" aria-label="Campus">
+                    <option value="">Todos os campi</option>
+                    {% for c in campi %}<option value="{{ c }}"{{ ' selected' if c == filtro_campus }}>{{ c }}</option>{% endfor %}
+                </select>
+                <input type="search" name="q" value="{{ busca }}" placeholder="Nome ou e-mail" aria-label="Buscar membro">
+                <button class="btn-secondary">Filtrar</button>
+            </form>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th class="text">Nome</th><th class="text">E-mail</th><th class="text">Papel</th><th class="text">Campus</th><th>Acesso</th></tr></thead>
+                    <tbody>
+                    {% for m in membros %}
+                        <tr class="{{ '' if m.ativo else 'is-inactive' }}">
+                            <td class="text">{{ m.nome or '—' }}</td>
+                            <td class="text">{{ m.email }}</td>
+                            <td class="text">{{ papel_rotulo.get(m.papel, m.papel) }}</td>
+                            <td class="text">{{ m.campus or '—' }}</td>
+                            <td>
+                                {% if m.email != meu_email %}
+                                <form method="POST" class="inline-form" action="{{ url_for('instituicao.alterar_membro', instituicao_id=instituicao.id, membro_id=m.id) }}">
+                                    <input type="hidden" name="ativo" value="{{ '0' if m.ativo else '1' }}">
+                                    <button type="submit" class="btn-link{{ ' is-danger' if m.ativo }}">{{ 'Remover' if m.ativo else 'Reativar' }}</button>
+                                </form>
+                                {% else %}você{% endif %}
+                            </td>
+                        </tr>
+                    {% else %}
+                        <tr><td class="text" colspan="5">Nenhum membro{{ ' com esse filtro' if filtro_campus or busca }}.</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <p class="note">Remover tira o acesso em até 1 minuto. Os laudos que a pessoa já fez continuam contados no mês.</p>
+        </section>
+
+        {% if admin %}
+        <section class="card section">
+            <h2>Contrato</h2>
+            {% set form = instituicao %}
+            {% include "_instituicao_form.html" %}
+        </section>
+        {% endif %}
+    </main>
+</body>
+</html>

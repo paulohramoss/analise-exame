@@ -140,6 +140,15 @@ def format_date_br(value) -> str:
     return value.strftime("%d/%m/%Y")
 
 
+def format_brl(value) -> str:
+    """Valor em reais no formato brasileiro: 1234.5 → "R$ 1.234,50"."""
+    try:
+        numero = float(value or 0)
+    except (TypeError, ValueError):
+        numero = 0.0
+    return "R$ " + f"{numero:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
 # ── Resultado da análise ──────────────────────────────────────────────────────
 
 def build_consensus_info(model_used: str = "", analysis: str = "") -> dict:

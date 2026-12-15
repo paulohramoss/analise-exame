@@ -58,8 +58,8 @@ def blocked_by_cost_budget(mode: str) -> bool:
     return False
 
 
-def record_analysis_cost(mode: str, result: dict) -> None:
-    """Loga o custo total da análise e o credita nos orçamentos ativos."""
+def record_analysis_cost(mode: str, result: dict) -> float:
+    """Loga o custo total da análise, o credita nos orçamentos ativos e o retorna (USD)."""
     usage = result.get("usage", [])
     cost_tracking.log_analysis_cost(result.get("exam_type", ""), result.get("model_used", ""), usage)
 
@@ -71,6 +71,12 @@ def record_analysis_cost(mode: str, result: dict) -> None:
         for scope, _ in cost_budget_scopes(mode):
             cost_tracking.add_spend(scope, cost_usd)
     cost_tracking.record_outcome(mode, result.get("model_used", ""), cost_usd)
+    return cost_usd
+
+
+def institution_context(mode: str) -> dict | None:
+    """Vínculo institucional da sessão, para contar o laudo na franquia (só premium)."""
+    return g.get("instituicao") if mode == "premium" else None
 
 
 def trial_limit_per_ip() -> int:

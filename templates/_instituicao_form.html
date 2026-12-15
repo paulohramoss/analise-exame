@@ -1,0 +1,48 @@
+{# Campos do contrato da instituição (cadastro e edição no admin). Espera `form` (dict). #}
+<form method="POST" class="pt-form">
+    <div class="grid-2">
+        <div class="pt-field">
+            <label for="nome">Nome da instituição</label>
+            <input type="text" id="nome" name="nome" required maxlength="160" value="{{ form.nome or '' }}" placeholder="Ex.: Unoesc — Fisioterapia">
+        </div>
+        <div class="pt-field">
+            <label for="cnpj">CNPJ</label>
+            <input type="text" id="cnpj" name="cnpj" maxlength="20" value="{{ form.cnpj or '' }}">
+        </div>
+        <div class="pt-field">
+            <label for="vigencia_inicio">Início da vigência</label>
+            <input type="date" id="vigencia_inicio" name="vigencia_inicio" value="{{ ((form.vigencia_inicio or '') | string)[:10] }}">
+        </div>
+        <div class="pt-field">
+            <label for="vigencia_fim">Fim da vigência</label>
+            <input type="date" id="vigencia_fim" name="vigencia_fim" required value="{{ ((form.vigencia_fim or '') | string)[:10] }}">
+        </div>
+        <div class="pt-field">
+            <label for="franquia_por_aluno">Laudos por aluno/mês</label>
+            <input type="number" id="franquia_por_aluno" name="franquia_por_aluno" min="0" step="1" value="{{ form.franquia_por_aluno if form.franquia_por_aluno is defined and form.franquia_por_aluno not in (none, '') else 10 }}">
+        </div>
+        <div class="pt-field">
+            <label for="preco_aluno_mes">Preço por aluno/mês (R$)</label>
+            <input type="text" inputmode="decimal" id="preco_aluno_mes" name="preco_aluno_mes" value="{{ form.preco_aluno_mes or '14.90' }}">
+        </div>
+        <div class="pt-field">
+            <label for="preco_excedente">Laudo excedente (R$)</label>
+            <input type="text" inputmode="decimal" id="preco_excedente" name="preco_excedente" value="{{ form.preco_excedente or '1.50' }}">
+        </div>
+        <div class="pt-field">
+            <label for="bloquear_excedente">Quando a franquia acaba</label>
+            <select id="bloquear_excedente" name="bloquear_excedente">
+                <option value="0"{{ ' selected' if not form.bloquear_excedente or form.bloquear_excedente == '0' }}>Continua e cobra o excedente</option>
+                <option value="1"{{ ' selected' if form.bloquear_excedente in (true, '1') }}>Para as análises até o mês seguinte</option>
+            </select>
+        </div>
+        <div class="pt-field">
+            <label for="ativa">Status</label>
+            <select id="ativa" name="ativa">
+                <option value="1"{{ ' selected' if form.ativa is not defined or form.ativa in (true, '1', none) }}>Ativa</option>
+                <option value="0"{{ ' selected' if form.ativa in (false, '0') }}>Suspensa (ninguém entra)</option>
+            </select>
+        </div>
+    </div>
+    <button type="submit" class="btn-primary">Salvar contrato</button>
+</form>

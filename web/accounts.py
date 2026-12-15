@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from flask import g, request
 
-from core import db
+from core import db, institucional
 from web import config, security
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,33 @@ def plan_valid_until(plan_key: str, inicio_iso: str | None) -> float | None:
 
 
 def find_active_plan(email: str) -> ActivePlan | None:
+    """Plano que dá acesso ao e-mail: o pago (se ativo) ou o da instituição.
+
+    Quem tem plano próprio e também é membro de uma instituição entra pelo
+    plano próprio: os laudos dele não contam na franquia da instituição.
+    """
+    return _find_paid_plan(email) or _find_institutional_plan(email)
+
+
+def _find_institutional_plan(email: str) -> ActivePlan | None:
+    """Membro ativo de instituição ativa, dentro da vigência do contrato.
+
+    O cadastro em `clientes` (senha, sessões, laudos) é criado no primeiro
+    acesso: a coordenação sobe a lista, e cada aluno define a senha pelo link
+    enviado ao próprio e-mail (/acesso).
+    """
+    vinculo = institucional.vinculo_ativo(email)
+    if not vinculo:
+        return None
+    if not db.buscar_cliente_id_por_email(email):
+        db.upsert_cliente(vinculo.get("nome") or email.split("@", 1)[0], email)
+    instituicao = vinculo["instituicao"]
+    return ActivePlan(
+        institucional.payment_id(instituicao["id"]), institucional.PLANO, institucional.validade_epoch(instituicao)
+    )
+
+
+def _find_paid_plan(email: str) -> ActivePlan | None:
     """Plano ativo do e-mail: pagamento confirmado E dentro da validade do plano.
 
     A validade oficial é clientes.premium_expira, mantida no banco pelo trigger

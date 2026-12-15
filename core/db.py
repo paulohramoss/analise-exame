@@ -1886,6 +1886,213 @@ def buscar_gasto_diario(escopo: str, dia: str) -> float | None:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# CONTAS INSTITUCIONAIS — universidades (2026-12-15-contas-institucionais.sql)
+# ─────────────────────────────────────────────────────────────────────────────
+# Convenção das buscas: None = sem banco ou erro (não dá para afirmar nada);
+# {} / [] = consultou e não achou. Quem confere o acesso precisa distinguir os
+# dois: uma falha do Supabase não pode deslogar 2.000 alunos de uma vez.
+
+_CAMPOS_INSTITUICAO = (
+    "id, nome, cnpj, franquia_por_aluno, preco_aluno_mes, preco_excedente, "
+    "bloquear_excedente, vigencia_inicio, vigencia_fim, ativa, created_at"
+)
+_CAMPOS_MEMBRO = "id, instituicao_id, email, nome, papel, campus, ativo, created_at"
+_LOTE_MEMBROS = 500
+
+
+def listar_instituicoes() -> list[dict]:
+    db = _get_client()
+    if not db:
+        return []
+    try:
+        return db.table("instituicoes").select(_CAMPOS_INSTITUICAO).order("nome").execute().data or []
+    except Exception:
+        logger.exception("Erro em listar_instituicoes (migration aplicada?)")
+        return []
+
+
+def buscar_instituicao(instituicao_id: str) -> dict | None:
+    db = _get_client()
+    if not db or not instituicao_id:
+        return None
+    try:
+        res = db.table("instituicoes").select(_CAMPOS_INSTITUICAO).eq("id", instituicao_id).limit(1).execute()
+        return res.data[0] if res.data else {}
+    except Exception:
+        logger.exception("Erro em buscar_instituicao")
+        return None
+
+
+def salvar_instituicao(dados: dict, instituicao_id: str | None = None) -> str | None:
+    """Cria (sem id) ou atualiza a instituição. Retorna o id, ou None se falhou."""
+    db = _get_client()
+    if not db:
+        return None
+    try:
+        if instituicao_id:
+            db.table("instituicoes").update(dados).eq("id", instituicao_id).execute()
+            return instituicao_id
+        res = db.table("instituicoes").insert(dados).execute()
+        return res.data[0]["id"] if res.data else None
+    except Exception:
+        logger.exception("Erro em salvar_instituicao")
+        return None
+
+
+def buscar_vinculos_institucionais(email: str) -> list[dict] | None:
+    """Vínculos ativos do e-mail, cada um com a instituição em "instituicoes"."""
+    db = _get_client()
+    if not db or not email:
+        return None
+    try:
+        res = (
+            db.table("instituicao_membros")
+            .select(f"{_CAMPOS_MEMBRO}, instituicoes({_CAMPOS_INSTITUICAO})")
+            .eq("email", email)
+            .eq("ativo", True)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        logger.exception("Erro em buscar_vinculos_institucionais")
+        return None
+
+
+def buscar_membro_institucional(instituicao_id: str, email: str) -> dict | None:
+    db = _get_client()
+    if not db or not instituicao_id or not email:
+        return None
+    try:
+        res = (
+            db.table("instituicao_membros")
+            .select(_CAMPOS_MEMBRO)
+            .eq("instituicao_id", instituicao_id)
+            .eq("email", email)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else {}
+    except Exception:
+        logger.exception("Erro em buscar_membro_institucional")
+        return None
+
+
+def listar_membros_institucionais(instituicao_id: str, somente_ativos: bool = False) -> list[dict]:
+    db = _get_client()
+    if not db or not instituicao_id:
+        return []
+    try:
+        query = db.table("instituicao_membros").select(_CAMPOS_MEMBRO).eq("instituicao_id", instituicao_id)
+        if somente_ativos:
+            query = query.eq("ativo", True)
+        return query.order("campus").order("nome").execute().data or []
+    except Exception:
+        logger.exception("Erro em listar_membros_institucionais")
+        return []
+
+
+def contar_membros_institucionais(instituicao_id: str) -> list[dict] | None:
+    """Papel e campus de cada membro ativo (só essas colunas: serve para somar)."""
+    db = _get_client()
+    if not db or not instituicao_id:
+        return None
+    try:
+        res = (
+            db.table("instituicao_membros")
+            .select("papel, campus")
+            .eq("instituicao_id", instituicao_id)
+            .eq("ativo", True)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        logger.exception("Erro em contar_membros_institucionais")
+        return None
+
+
+def salvar_membros_institucionais(instituicao_id: str, membros: list[dict]) -> int:
+    """Inclui ou atualiza membros (por e-mail) e os reativa. Retorna quantos foram gravados."""
+    db = _get_client()
+    if not db or not instituicao_id or not membros:
+        return 0
+    agora = datetime.now(timezone.utc).isoformat()
+    linhas = [
+        {
+            "instituicao_id": instituicao_id,
+            "email": m["email"],
+            "nome": m.get("nome") or None,
+            "papel": m["papel"],
+            "campus": m.get("campus") or "",
+            "ativo": True,
+            "updated_at": agora,
+        }
+        for m in membros
+    ]
+    gravados = 0
+    try:
+        for inicio in range(0, len(linhas), _LOTE_MEMBROS):
+            lote = linhas[inicio:inicio + _LOTE_MEMBROS]
+            db.table("instituicao_membros").upsert(lote, on_conflict="instituicao_id,email").execute()
+            gravados += len(lote)
+    except Exception:
+        logger.exception("Erro em salvar_membros_institucionais (gravados=%d)", gravados)
+    return gravados
+
+
+def alterar_membro_institucional(instituicao_id: str, membro_id: str, ativo: bool) -> dict | None:
+    """Ativa/desativa um membro desta instituição. Retorna o membro alterado, ou None."""
+    db = _get_client()
+    if not db or not instituicao_id or not membro_id:
+        return None
+    try:
+        res = (
+            db.table("instituicao_membros")
+            .update({"ativo": ativo, "updated_at": datetime.now(timezone.utc).isoformat()})
+            .eq("id", membro_id)
+            .eq("instituicao_id", instituicao_id)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+    except Exception:
+        logger.exception("Erro em alterar_membro_institucional")
+        return None
+
+
+def registrar_uso_institucional(instituicao_id: str, mes: str, campus: str, laudos: int, custo_usd: float) -> bool:
+    db = _get_client()
+    if not db or not instituicao_id:
+        return False
+    try:
+        db.rpc("registrar_uso_institucional", {
+            "p_instituicao": instituicao_id, "p_mes": mes, "p_campus": campus or "",
+            "p_laudos": int(laudos), "p_custo": round(float(custo_usd), 6),
+        }).execute()
+        return True
+    except Exception:
+        logger.exception("Erro em registrar_uso_institucional (migration aplicada?)")
+        return False
+
+
+def buscar_uso_institucional(instituicao_id: str, mes: str) -> list[dict] | None:
+    """Laudos e custo por campus no mês (mes = 'AAAA-MM-01')."""
+    db = _get_client()
+    if not db or not instituicao_id:
+        return None
+    try:
+        res = (
+            db.table("uso_institucional")
+            .select("campus, laudos, custo_usd")
+            .eq("instituicao_id", instituicao_id)
+            .eq("mes", mes)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        logger.exception("Erro em buscar_uso_institucional")
+        return None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # MARKETING — leads do trial, descadastro e recuperação de checkout
 #
 # Tabelas da migration 2026-11-09-leads-recuperacao-checkout.sql. Toda função
