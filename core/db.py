@@ -2058,18 +2058,29 @@ def alterar_membro_institucional(instituicao_id: str, membro_id: str, ativo: boo
         return None
 
 
-def listar_convites_pendentes(limite: int, instituicao_id: str | None = None) -> list[dict] | None:
-    """Membros ativos que ainda não receberam o convite por e-mail, com o contrato da instituição."""
+def listar_convites_pendentes(limite: int, instituicao_id: str | None = None, hoje: str | None = None) -> list[dict] | None:
+    """Membros ativos que ainda não receberam o convite por e-mail, com o contrato da instituição.
+
+    Com `hoje` ('AAAA-MM-DD'), só de instituição ativa e em vigência — filtrado no
+    banco, antes do limite: senão os pendentes de um contrato encerrado ocupariam
+    o lote do cron todo dia e os das outras instituições nunca sairiam.
+    """
     db = _get_client()
     if not db or limite <= 0:
         return None
     try:
         query = (
             db.table("instituicao_membros")
-            .select(f"{_CAMPOS_MEMBRO}, instituicoes(nome, ativa, vigencia_inicio, vigencia_fim)")
+            .select(f"{_CAMPOS_MEMBRO}, instituicoes!inner(nome, ativa, vigencia_inicio, vigencia_fim)")
             .eq("ativo", True)
             .is_("convite_enviado_em", "null")
         )
+        if hoje:
+            query = (
+                query.eq("instituicoes.ativa", True)
+                .lte("instituicoes.vigencia_inicio", hoje)
+                .gte("instituicoes.vigencia_fim", hoje)
+            )
         if instituicao_id:
             query = query.eq("instituicao_id", instituicao_id)
         return query.order("created_at").limit(limite).execute().data or []

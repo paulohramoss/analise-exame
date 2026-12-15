@@ -414,7 +414,7 @@ def enviar_convites(base_url: str, limite: int, instituicao_id: str | None = Non
     if not mailer.is_configured() or not base_url:
         resultado["erro"] = "smtp"
         return resultado
-    pendentes = db.listar_convites_pendentes(limite, instituicao_id)
+    pendentes = db.listar_convites_pendentes(limite, instituicao_id, hoje().isoformat())
     if pendentes is None:
         resultado["erro"] = "banco"
         return resultado
