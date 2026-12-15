@@ -596,3 +596,10 @@ begin
         end if;
     end loop;
 end $$;
+
+-- Convites por e-mail (2026-12-16-convites-institucionais.sql)
+alter table public.instituicao_membros
+    add column if not exists convite_enviado_em timestamptz;
+create index if not exists instituicao_membros_convite_pendente_idx
+    on public.instituicao_membros (created_at)
+    where ativo and convite_enviado_em is null;

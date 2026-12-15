@@ -154,6 +154,32 @@
             </form>
         </section>
 
+        <section class="card section" id="convites">
+            <h2>Convites</h2>
+            {% if convites_pendentes %}
+                <p><strong>{{ convites_pendentes }}</strong> membro(s) ativo(s) ainda não receberam o convite por e-mail.</p>
+            {% else %}
+                <p>Todos os membros ativos já receberam o convite por e-mail.</p>
+            {% endif %}
+            {% if email_configurado %}
+                <form method="POST" action="{{ url_for('instituicao.enviar_convites', instituicao_id=instituicao.id) }}">
+                    <button type="submit" class="btn-primary"{{ ' disabled' if not convites_pendentes or not em_vigencia }}>
+                        Enviar convites{% if convites_pendentes %} ({{ [convites_pendentes, convites_por_clique] | min }} agora){% endif %}
+                    </button>
+                </form>
+                <p class="note">
+                    Cada clique manda até {{ convites_por_clique }} convites; o que sobrar sai sozinho no envio automático
+                    diário. O e-mail leva o link de /acesso com o endereço do aluno preenchido.
+                </p>
+            {% else %}
+                <p class="note">O envio de e-mail ainda não está configurado. Por enquanto, use o aviso abaixo.</p>
+            {% endif %}
+            <div class="pt-form" style="margin-top: 1rem;">
+                <label for="aviso-turma">Aviso pronto para o grupo da turma ou o AVA</label>
+                <textarea id="aviso-turma" rows="3" readonly>{{ aviso_turma }}</textarea>
+            </div>
+        </section>
+
         <section class="card section" id="membros">
             <div class="toolbar" style="justify-content: space-between;">
                 <h2 style="margin:0;">Membros ({{ membros | length }})</h2>
@@ -170,7 +196,7 @@
             </form>
             <div class="table-wrap">
                 <table>
-                    <thead><tr><th class="text">Nome</th><th class="text">E-mail</th><th class="text">Papel</th><th class="text">Campus</th><th>Acesso</th></tr></thead>
+                    <thead><tr><th class="text">Nome</th><th class="text">E-mail</th><th class="text">Papel</th><th class="text">Campus</th><th class="text">Convite</th><th>Acesso</th></tr></thead>
                     <tbody>
                     {% for m in membros %}
                         <tr class="{{ '' if m.ativo else 'is-inactive' }}">
@@ -178,6 +204,7 @@
                             <td class="text">{{ m.email }}</td>
                             <td class="text">{{ papel_rotulo.get(m.papel, m.papel) }}</td>
                             <td class="text">{{ m.campus or '—' }}</td>
+                            <td class="text">{{ m.convite_enviado_em | date_br if m.convite_enviado_em else 'pendente' }}</td>
                             <td>
                                 {% if m.email != meu_email %}
                                 <form method="POST" class="inline-form" action="{{ url_for('instituicao.alterar_membro', instituicao_id=instituicao.id, membro_id=m.id) }}">
@@ -188,7 +215,7 @@
                             </td>
                         </tr>
                     {% else %}
-                        <tr><td class="text" colspan="5">Nenhum membro{{ ' com esse filtro' if filtro_campus or busca }}.</td></tr>
+                        <tr><td class="text" colspan="6">Nenhum membro{{ ' com esse filtro' if filtro_campus or busca }}.</td></tr>
                     {% endfor %}
                     </tbody>
                 </table>

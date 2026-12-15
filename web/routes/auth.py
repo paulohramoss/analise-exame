@@ -108,7 +108,8 @@ def acesso():
 
 
 @bp.route("/acesso/verificar", methods=["POST"])
-@rate_limit("ACESSO_RATE_LIMIT", "5 per hour")
+@rate_limit("ACESSO_RATE_LIMIT", "5 per hour", key_func=security.rate_limit_key_email)
+@rate_limit("ACESSO_IP_RATE_LIMIT", "120 per hour")
 def acesso_verificar():
     """Envia, para o e-mail da compra, um link para (re)definir a senha e entrar.
 
@@ -161,7 +162,8 @@ def premium_logout():
 # ── Login com e-mail e senha ──────────────────────────────────────────────────
 
 @bp.route("/login", methods=["GET", "POST"])
-@rate_limit("LOGIN_RATE_LIMIT", "10 per 15 minutes", methods=["POST"])
+@rate_limit("LOGIN_RATE_LIMIT", "10 per 15 minutes", methods=["POST"], key_func=security.rate_limit_key_email)
+@rate_limit("LOGIN_IP_RATE_LIMIT", "300 per hour", methods=["POST"])
 def login():
     """Tela de login para clientes com senha cadastrada."""
     if security.is_premium(request):

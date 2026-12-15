@@ -104,6 +104,20 @@ def rate_limit_key() -> str:
     return get_ip() or "anonymous"
 
 
+def rate_limit_key_email() -> str:
+    """IP + e-mail do formulário: a turma inteira atrás da mesma Wi-Fi do campus
+    (um IP só, via NAT) não divide o mesmo limite de login/acesso."""
+    email = (request.form.get("email") or "").strip().lower()[:254]
+    return f"{rate_limit_key()}|{email}"
+
+
+def rate_limit_key_sessao() -> str:
+    """IP + sessão premium: o poll de status de cada aluno conta separado."""
+    cookie = request.cookies.get(PREMIUM_COOKIE, "")
+    marca = hashlib.sha256(cookie.encode("utf-8")).hexdigest()[:16] if cookie else ""
+    return f"{rate_limit_key()}|{marca}"
+
+
 def secure_cookie() -> bool:
     host = (request.host or "").split(":", 1)[0]
     if host in {"127.0.0.1", "localhost", "::1"}:
