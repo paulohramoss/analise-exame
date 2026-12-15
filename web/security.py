@@ -112,7 +112,11 @@ def rate_limit_key_email() -> str:
 
 
 def rate_limit_key_sessao() -> str:
-    """IP + sessão premium: o poll de status de cada aluno conta separado."""
+    """IP + sessão premium: o poll de status de cada aluno conta separado.
+
+    Só em rota com @premium_required: numa rota pública, um cookie inventado a
+    cada requisição abriria um limite novo (as rotas públicas ficam só no IP).
+    """
     cookie = request.cookies.get(PREMIUM_COOKIE, "")
     marca = hashlib.sha256(cookie.encode("utf-8")).hexdigest()[:16] if cookie else ""
     return f"{rate_limit_key()}|{marca}"

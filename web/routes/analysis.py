@@ -517,7 +517,7 @@ def trial_analyze():
 
 
 @bp.route("/trial/analyze/status/<job_id>")
-@rate_limit("STATUS_POLL_RATE_LIMIT", "60 per minute", key_func=security.rate_limit_key_sessao)
+@rate_limit("STATUS_POLL_RATE_LIMIT", "60 per minute")
 def trial_analyze_status(job_id: str):
     """Consulta o status de uma análise trial enfileirada."""
     status = jobs.get_job_status(job_id)
@@ -638,7 +638,7 @@ def _api_language_fields(result: dict) -> dict:
 
 
 @bp.route("/api/analyze/status/<job_id>")
-@rate_limit("STATUS_POLL_RATE_LIMIT", "60 per minute", key_func=security.rate_limit_key_sessao)
+@rate_limit("STATUS_POLL_RATE_LIMIT", "60 per minute")
 def api_analyze_status(job_id: str):
     """Consulta o status de uma análise enfileirada via /api/analyze."""
     if not _api_access_key_valid():
