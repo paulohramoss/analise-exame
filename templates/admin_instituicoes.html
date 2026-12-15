@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Instituições — Three Health</title>
+    {% import "_layout.html" as layout %}
+    {{ layout.head_assets() }}
+    <link rel="stylesheet" href="{{ static_url('style.css') }}">
+    <link rel="stylesheet" href="{{ static_url('prontuario.css') }}">
+    <style>
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
+        th, td { padding: .55rem .6rem; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+        th:first-child, td:first-child { text-align: left; }
+        th { font-size: .75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+        .section { margin-bottom: 1.25rem; }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; }
+        .off { color: var(--danger-dark); font-weight: 800; }
+        .note { font-size: .82rem; color: var(--text-muted); }
+    </style>
+</head>
+<body>
+    {% call layout.site_header() %}
+        {{ layout.app_nav("") }}
+    {% endcall %}
+
+    <main class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }}">
+                    {{ layout.icon('x-circle' if category == 'error' else 'check-circle') }}
+                    {{ message }}
+                </div>
+            {% endfor %}
+        {% endwith %}
+
+        <div class="page-head">
+            <div>
+                <h1 class="page-title">Instituições</h1>
+                <p class="page-subtitle">Contratos institucionais: franquia somada por aluno, uso do mês e acesso dos membros.</p>
+            </div>
+        </div>
+
+        <section class="card section">
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Instituição</th><th>Vigência</th><th>Alunos</th><th>Laudos no mês</th><th>Franquia</th><th>Valor do mês</th><th>Custo IA</th></tr></thead>
+                    <tbody>
+                    {% for i in instituicoes %}
+                        {% set r = resumos[i.id] %}
+                        <tr>
+                            <td><a href="{{ url_for('instituicao.admin_detalhe', instituicao_id=i.id) }}">{{ i.nome }}</a>
+                                {% if not em_vigencia(i) %}<span class="off">· sem acesso</span>{% endif %}</td>
+                            <td>até {{ i.vigencia_fim | date_br }}</td>
+                            <td>{{ r.alunos }}</td>
+                            <td>{{ r.laudos }}</td>
+                            <td>{{ r.franquia }} ({{ r.percentual | string | replace('.', ',') }}%)</td>
+                            <td>{{ r.valor_total | brl }}</td>
+                            <td>US$ {{ '%.2f' | format(r.custo_usd) }}</td>
+                        </tr>
+                    {% else %}
+                        <tr><td colspan="7">Nenhuma instituição cadastrada.</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card section">
+            <h2>Nova instituição</h2>
+            <p class="note">Depois de salvar, inclua a coordenação (papel coordenador) e os alunos no painel da instituição.</p>
+            {% include "_instituicao_form.html" %}
+        </section>
+    </main>
+</body>
+</html>

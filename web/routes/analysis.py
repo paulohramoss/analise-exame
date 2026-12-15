@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from flask import Blueprint, flash, g, jsonify, redirect, render_template, request, url_for
 
-from core import analyzer, cost_tracking, db, idioma, jobs, privacy, raciocinio
+from core import analyzer, cost_tracking, db, idioma, institucional, jobs, privacy, raciocinio
 from core.build_info import get_build_version
 from core.email_validation import validar_email_cadastro
 from web import config, costs, marketing, posthog, presentation, professional, prontuario, security, uploads
@@ -176,6 +176,7 @@ def _enqueue(mode: str, prepared: _AnalysisInput, persist: dict, display_extra: 
         laudo_idioma=prepared.laudo_idioma,
         avaliacao_texto=prepared.avaliacao_texto,
         avaliacao_audio=prepared.avaliacao_audio,
+        instituicao=costs.institution_context(mode),
     )
 
 
@@ -198,7 +199,8 @@ def _run_now(mode: str, prepared: _AnalysisInput, api_key: str, persist: dict) -
         avaliacao_texto=prepared.avaliacao_texto,
         avaliacao_audio=prepared.avaliacao_audio,
     )
-    costs.record_analysis_cost(mode, result)
+    cost_usd = costs.record_analysis_cost(mode, result)
+    institucional.registrar_uso(costs.institution_context(mode), cost_usd)
     result["analise_id"] = db.salvar_analise_com_imagens(
         result, mode, prepared.images, prepared.image_meta,
         tempo_ms=int((time.time() - t0) * 1000), **persist,
@@ -321,6 +323,11 @@ def analyze():
         return _back(presentation.gemini_key_missing_message())
     if costs.blocked_by_cost_budget("premium"):
         return _back("Limite de gasto diário atingido. Tente novamente mais tarde ou contate o suporte.")
+    if institucional.franquia_esgotada(g.get("instituicao")):
+        return _back(
+            "A franquia de laudos da sua instituição neste mês acabou. "
+            "Fale com a coordenação do curso; o acesso volta no dia 1º."
+        )
 
     files = uploads.files_from_request()[:uploads.max_images_for_request()]
     if not files:

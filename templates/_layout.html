@@ -42,6 +42,7 @@
 <a href="/laudos" class="btn-secondary{{ ' is-current' if current == 'historico' }}"{% if current == 'historico' %} aria-current="page"{% endif %}>Histórico</a>
 <a href="/clinica/dashboard" class="btn-secondary{{ ' is-current' if current == 'dashboard' }}"{% if current == 'dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
 {% if current != 'analise' %}<a href="/" class="btn-primary">Nova análise</a>{% endif %}
+{% if g.get('instituicao') and g.instituicao.get('papel') == 'coordenador' %}<a href="/instituicao" class="btn-secondary{{ ' is-current' if current == 'instituicao' }}"{% if current == 'instituicao' %} aria-current="page"{% endif %}>Instituição</a>{% endif %}
 <a href="/conta" class="btn-ghost{{ ' is-current' if current == 'conta' }}"{% if current == 'conta' %} aria-current="page"{% endif %}>Meus dados</a>
 <a href="/premium/logout" class="btn-ghost">Sair</a>
 {%- endmacro %}

@@ -18,7 +18,7 @@ from flask import Response, current_app, flash, g, jsonify, redirect, request, u
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from markupsafe import Markup
 
-from core import db
+from core import db, institucional
 from core.ttl_cache import TTLCache
 from web import config
 
@@ -225,6 +225,15 @@ def load_premium_session() -> None:
     ):
         g.premium_revoked = True
         return
+    # Sessão de conta institucional: o vínculo é conferido de novo (com cache
+    # curto). Membro removido, instituição desativada ou contrato vencido perde
+    # o acesso sem precisar revogar sessão por sessão.
+    if institucional.instituicao_do_payment_id(payload.get("pid")):
+        contexto = institucional.contexto_da_sessao(payload.get("pid"), email)
+        if contexto is None:
+            g.premium_revoked = True
+            return
+        g.instituicao = contexto
     g.premium_payload = payload
     g.user_email = email
     g.cliente_id = sessao["id"] if sessao else None

@@ -2,7 +2,7 @@
 
 from flask import Blueprint, flash, g, jsonify, redirect, render_template, request, url_for
 
-from core import annotations, cost_tracking, db, lab_tests, laudo_edicao, patient_report
+from core import annotations, cost_tracking, db, institucional, lab_tests, laudo_edicao, patient_report
 from core import professional_register as registro
 from web import costs, posthog, presentation
 from web.extensions import rate_limit
@@ -197,6 +197,8 @@ def gerar_relatorio_paciente(analise_id: str):
     cost_usd = cost_tracking.estimate_cost_usd(usage["model"], usage["input_tokens"], usage["output_tokens"])
     for scope, _cap in costs.cost_budget_scopes("premium"):
         cost_tracking.add_spend(scope, cost_usd)
+    # Custo de IA conta para a instituição; o laudo já foi contado ao ser gerado.
+    institucional.registrar_uso(costs.institution_context("premium"), cost_usd, laudos=0)
 
     if not db.salvar_relatorio_paciente(analise_id, cliente_id, texto):
         flash("O relatório foi gerado, mas não pôde ser salvo. Tente novamente.", "error")
