@@ -188,7 +188,9 @@ def get_job_status(job_id: str) -> dict:
     if status == "finished":
         payload["result"] = job.return_value()
     elif status == "failed":
-        payload["error"] = meta.get("user_error") or "Não foi possível processar a análise. Tente novamente."
+        payload["error"] = (
+            meta.get("user_error") or meta.get("error_message") or "Não foi possível processar a análise. Tente novamente."
+        )
     return payload
 
 
@@ -309,9 +311,14 @@ def _run_analysis(
             _set_meta("user_error", str(exc))  # mensagem para o usuário (ver get_job_status)
             _disable_retry()  # o mesmo arquivo falharia de novo
         else:
-            from core import ai_monitor
+            from core import ai_errors, ai_monitor
 
-            ai_monitor.registrar("erro_provedor", type(exc).__name__)
+            kind = ai_errors.classify(exc)
+            ai_monitor.registrar_falha_provedor(kind, ai_errors.describe(exc))
+            logger.error("Falha na análise (fila): %s", ai_errors.describe(exc, 400))
+            # Mensagem da causa para a tela de espera (não é user_error: esse
+            # marca arquivo ilegível e impede o reprocessamento do job).
+            _set_meta("error_message", ai_errors.user_message(exc, trace_id=current_trace_id())[0])
         raise
     return _finish_analysis(
         result, mode=mode, images=images, image_meta=image_meta, persist=persist, cost_scopes=cost_scopes,
