@@ -82,7 +82,10 @@ def env_value(*names: str) -> str:
 
 
 def get_api_key() -> str:
-    return env_value("GEMINI_API_KEY", "GOOGLE_API_KEY")
+    """Chave do Gemini; "" quando GEMINI_ENABLED=false (análise só com o Claude)."""
+    from core.env import gemini_enabled
+
+    return env_value("GEMINI_API_KEY", "GOOGLE_API_KEY") if gemini_enabled() else ""
 
 
 def get_anthropic_api_key() -> str:

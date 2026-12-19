@@ -32,6 +32,44 @@ _ALIASES = {
 }
 
 
+_SECTION_HEADER = re.compile(r"^\s*#{1,6}\s*\**\s*(\d)\s*[.)\-—–]", re.MULTILINE)
+_LOCALIZABLE_TAG = re.compile(r"\[(FORTE|MODERADO|A CONFIRMAR|ALERTA)\]", re.IGNORECASE)
+_DISCARDED_LINE = re.compile(r"descartad[oa]s?[^\n]*", re.IGNORECASE)
+
+
+def findings_excerpt(analysis: str) -> str:
+    """Só as seções 0 (alertas) e 3 (achados, com os descartados) do laudo.
+
+    A localização usa apenas essas duas (ver build_localization_prompt); as
+    seções 4–6 (impressão, impacto, conduta) são a maior parte do texto e só
+    custavam tokens. Sem os cabeçalhos esperados, devolve o laudo inteiro.
+    """
+    text = analysis or ""
+    headers = [(int(m.group(1)), m.start()) for m in _SECTION_HEADER.finditer(text)]
+    sections = {}
+    for index, (number, start) in enumerate(headers):
+        end = headers[index + 1][1] if index + 1 < len(headers) else len(text)
+        sections.setdefault(number, text[start:end].strip())
+    if 3 not in sections:
+        return text
+    return "\n\n".join(sections[n] for n in (0, 3) if n in sections)
+
+
+def has_localizable_findings(excerpt: str) -> bool:
+    """Há algo para marcar? Na dúvida (formato inesperado), sim.
+
+    Nada a marcar = nenhum [FORTE]/[MODERADO]/[A CONFIRMAR]/[ALERTA] e a linha
+    de descartados diz "Nenhum achado descartado" — o exame normal, em que a
+    chamada de marcação (imagens + laudo) era paga para devolver lista vazia.
+    """
+    if _LOCALIZABLE_TAG.search(excerpt or ""):
+        return True
+    discarded = _DISCARDED_LINE.findall(excerpt or "")
+    if not discarded:
+        return True  # sem a linha padrão: formato inesperado, não arrisca perder marcação
+    return not all("nenhum achado descartado" in line.lower() for line in discarded)
+
+
 def build_localization_prompt(analysis: str, num_images: int) -> str:
     """Pedido de localização dos achados já descritos no laudo final."""
     return f"""Você é um sistema de localização de achados em imagens musculoesqueléticas. Abaixo está o laudo final já emitido para
@@ -88,6 +126,68 @@ Se a alteração não estiver visível neste recorte, devolva "box_2d": null.
 
 Responda APENAS com JSON: {{"box_2d": [ymin, xmin, ymax, xmax]}}
 """
+
+
+def build_batch_refinement_prompt(items: list[tuple[str, str, int, int]]) -> str:
+    """Refinamento em lote para o Claude: vários recortes ampliados numa chamada.
+
+    items: (estrutura, local, largura_px, altura_px) de cada recorte, na ordem
+    em que as imagens são enviadas. Pede a caixa em PIXELS do recorte (x antes
+    de y): o Claude aponta com mais precisão em pixels do que na escala 0-1000
+    usada pelo Gemini. A conversão para a imagem inteira é feita no código.
+    """
+    linhas = "\n".join(
+        f"- Recorte {i}: {largura}×{altura} px — estrutura: {estrutura}; local: {local}"
+        for i, (estrutura, local, largura, altura) in enumerate(items, 1)
+    )
+    return f"""Cada imagem acima é um RECORTE AMPLIADO de um exame musculoesquelético, centrado onde foi
+estimado um achado do laudo:
+
+{linhas}
+
+TAREFA: para cada recorte, devolva a caixa que envolve JUSTO a alteração (o sinal anômalo, a
+rotura, o edema, o traço de fratura) — não a estrutura inteira — em PIXELS DO PRÓPRIO RECORTE:
+[x_min, y_min, x_max, y_max], com (0, 0) no canto superior esquerdo, x para a direita e y para
+baixo, dentro da largura e altura informadas.
+Olhe a imagem como ela está: não espelhe nem gire. Se a alteração não estiver visível no
+recorte, devolva "caixa_px": null — não chute.
+
+Responda APENAS com JSON:
+{{"recortes": [{{"recorte": 1, "caixa_px": [x_min, y_min, x_max, y_max]}}]}}
+"""
+
+
+def parse_batch_refinement(text: str, sizes: list[tuple[int, int]]) -> dict[int, list[int] | None]:
+    """Resposta do refinamento em lote → {nº do recorte: caixa local 0-1000 [ymin, xmin, ymax, xmax]}.
+
+    Caixa fora do recorte, invertida ou degenerada vira None (fica a estimativa
+    da primeira passada)."""
+    data = _extract_json(text)
+    items = data.get("recortes") if isinstance(data, dict) else data
+    result: dict[int, list[int] | None] = {}
+    if not isinstance(items, list):
+        return result
+    for position, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            continue
+        try:
+            number = int(item.get("recorte", position))
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= number <= len(sizes) or number in result:
+            continue
+        width, height = sizes[number - 1]
+        box = item.get("caixa_px")
+        try:
+            x0, y0, x1, y1 = (float(v) for v in box)
+        except (TypeError, ValueError):
+            result[number] = None
+            continue
+        inside = -0.02 * width <= x0 < x1 <= 1.02 * width and -0.02 * height <= y0 < y1 <= 1.02 * height
+        result[number] = (
+            _clean_box([y0 / height * 1000, x0 / width * 1000, y1 / height * 1000, x1 / width * 1000]) if inside else None
+        )
+    return result
 
 
 def parse_refinement(text: str) -> list[int] | None:

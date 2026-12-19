@@ -370,7 +370,7 @@ def analyze():
     try:
         result = _run_now("premium", prepared, api_key, persist)
     except Exception as e:
-        logger.exception("Falha na análise de exame (%s)", type(e).__name__)
+        presentation.log_analysis_failure(logger, "premium", e)
         return _back(presentation.ai_error_response(e)[0])
 
     return render_template(
@@ -511,7 +511,7 @@ def trial_analyze():
     try:
         result = _run_now("trial", prepared, api_key, persist)
     except Exception as e:
-        logger.exception("Falha na análise trial (%s)", type(e).__name__)
+        presentation.log_analysis_failure(logger, "trial", e)
         message, status_code = presentation.ai_error_response(e)
         return jsonify({"error": message}), status_code
 
@@ -633,7 +633,7 @@ def api_analyze():
     try:
         result = _run_now("api", prepared, api_key, persist)
     except Exception as e:
-        logger.exception("Falha na análise via API (%s)", type(e).__name__)
+        presentation.log_analysis_failure(logger, "api", e)
         message, status_code = presentation.ai_error_response(e)
         return jsonify({"error": message, "success": False}), status_code
 

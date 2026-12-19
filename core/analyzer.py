@@ -11,6 +11,7 @@ import io
 import logging
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -23,8 +24,10 @@ from google.genai import types
 from PIL import Image, ImageOps
 
 from core import annotations, dynamometry, idioma, follicles, lab_tests, pubmed, raciocinio
-from core.env import configured
-from core import ai_monitor, shared_cache
+from core.env import configured, gemini_enabled
+from core import ai_errors, ai_monitor, shared_cache
+from core.ai_errors import AIProvidersUnavailable
+from core.logging_config import bind_trace_id, current_trace_id, unbind_trace_id
 from core.ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
@@ -257,11 +260,13 @@ _gemini_circuit_open_until = 0.0
 
 
 def _is_gemini_unusable(exc: Exception) -> bool:
+    """Erro de conta (sem crédito/402, chave inválida, sem permissão): não passa
+    sozinho. Antes o 402 de falta de crédito não abria o circuito e cada etapa de
+    cada análise (triagem, detecção, laudo, marcação) chamava o Gemini à toa."""
     code = getattr(exc, "code", None)
-    if code in (401, 403):
+    if code in (401, 402, 403):
         return True
-    msg = str(exc).lower()
-    return "permission_denied" in msg or "api key not valid" in msg or "api_key_invalid" in msg or "invalid api key" in msg
+    return ai_errors.classify(exc) in ai_errors.ACCOUNT_KINDS
 
 
 def _open_gemini_circuit(exc: Exception) -> None:
@@ -727,6 +732,25 @@ def _process_image_bytes(raw_bytes: bytes) -> tuple[bytes, str]:
     return buffer.getvalue(), "image/jpeg"
 
 
+# Regiões que o laudo de imagem reconhece. Usado pela detecção visual (Gemini) e
+# pela triagem (qualquer provedor) — com só o Claude, é a triagem que identifica
+# a região, na mesma chamada, sem custo extra.
+_VALID_REGIONS = {"joelho", "coluna", "ombro", "quadril", "pe_tornozelo", "mao_punho", "cotovelo", "pelve_feminina", "geral"}
+_REGION_GUIDE = (
+    "Guia de identificação:\n"
+    "- joelho: fêmur distal, tíbia proximal, fíbula proximal, patela, meniscos, ligamentos cruzados\n"
+    "- coluna: corpos vertebrais, discos intervertebrais, canal medular, processo espinhoso\n"
+    "- ombro: cabeça do úmero, glenoide, acrômio, manguito rotador\n"
+    "- quadril: cabeça femoral, acetábulo, colo do fêmur, articulação coxofemoral\n"
+    "- pe_tornozelo: calcâneo, tálus, tíbia distal, metatarsos, tornozelo\n"
+    "- mao_punho: carpo, metacarpos, falanges, rádio distal\n"
+    "- cotovelo: úmero distal, rádio proximal, ulna proximal, olécrano\n"
+    "- pelve_feminina: ultrassom transvaginal ou pélvico — ovário com folículos (imagens arredondadas "
+    'anecoicas), útero, endométrio; caixa de medidas como "Fol", "Ov" ou "Endo"\n'
+    "- geral: use somente se for impossível identificar a região\n"
+)
+
+
 def detect_exam_type_from_image(
     client: genai.Client,
     image_bytes: bytes,
@@ -746,17 +770,8 @@ def detect_exam_type_from_image(
         "IMPORTANTE: A imagem pode ser uma foto tirada de uma tela de computador/monitor — isso é normal. "
         "Ignore artefatos de reflexo, moldura da tela, teclado ou interface do software de visualização. "
         "Foque exclusivamente nas estruturas anatômicas visíveis dentro da imagem médica.\n\n"
-        "Guia de identificação:\n"
-        "- joelho: fêmur distal, tíbia proximal, fíbula proximal, patela, meniscos, ligamentos cruzados\n"
-        "- coluna: corpos vertebrais, discos intervertebrais, canal medular, processo espinhoso\n"
-        "- ombro: cabeça do úmero, glenoide, acrômio, manguito rotador\n"
-        "- quadril: cabeça femoral, acetábulo, colo do fêmur, articulação coxofemoral\n"
-        "- pe_tornozelo: calcâneo, tálus, tíbia distal, metatarsos, tornozelo\n"
-        "- mao_punho: carpo, metacarpos, falanges, rádio distal\n"
-        "- cotovelo: úmero distal, rádio proximal, ulna proximal, olécrano\n"
-        "- pelve_feminina: ultrassom transvaginal ou pélvico — ovário com folículos (imagens arredondadas "
-        'anecoicas), útero, endométrio; caixa de medidas como "Fol", "Ov" ou "Endo"\n'
-        "- geral: use somente se for impossível identificar a região\n\n"
+        + _REGION_GUIDE
+        + "\n"
         "Responda APENAS com uma das palavras-chave acima (ex: joelho), sem mais nenhum texto."
     )
     try:
@@ -774,7 +789,7 @@ def detect_exam_type_from_image(
             posthog_distinct_id=posthog_distinct_id,
         )
         result = response.text.strip().lower()
-        valid_types = {"joelho", "coluna", "ombro", "quadril", "pe_tornozelo", "mao_punho", "cotovelo", "pelve_feminina", "geral"}
+        valid_types = _VALID_REGIONS
         for token in result.replace("\n", " ").split():
             token_clean = token.strip(".,;:-*")
             if token_clean in valid_types:
@@ -783,7 +798,7 @@ def detect_exam_type_from_image(
         logger.warning("Resposta de detecção visual não mapeável: '%s'", result)
         return None
     except Exception:
-        logger.warning("Detecção visual do tipo de exame falhou.", exc_info=True)
+        _warn_ai_failure("Detecção visual do tipo de exame falhou.")
         return None
 
 
@@ -978,6 +993,45 @@ def _partial_claude_usage(stream, text: str) -> dict | None:
     return item
 
 
+def _with_trace(fn: Callable) -> Callable:
+    """Roda fn numa thread com o trace_id da requisição que a criou.
+
+    Sem isso os logs das threads (Gemini/Claude em paralelo) saíam com
+    trace_id null e não dava para ligá-los à requisição no Vercel."""
+    trace_id = current_trace_id()
+
+    def run(*args, **kwargs):
+        token = bind_trace_id(trace_id)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            unbind_trace_id(token)
+
+    return run
+
+
+def _warn_ai_failure(message: str, *args) -> None:
+    """logger.warning para usar dentro de `except`: com a causa classificada numa
+    linha e traceback só quando o erro não é uma falha conhecida de provedor."""
+    exc = sys.exc_info()[1]
+    if exc is None:
+        logger.warning(message, *args)
+    elif ai_errors.classify(exc) == "desconhecido":
+        logger.warning(message + " — %s", *args, ai_errors.describe(exc), exc_info=exc)
+    else:
+        logger.warning(message + " — %s", *args, ai_errors.describe(exc))
+
+
+def _log_provider_failure(provider: str, exc: BaseException) -> None:
+    """Falha de provedor em uma linha legível; traceback só para erro inesperado
+    (o do SDK é longo e chega truncado no log do Vercel, escondendo a causa)."""
+    kind = ai_errors.classify(exc)
+    if kind == "desconhecido":
+        logger.warning("%s: análise falhou — %s", provider, ai_errors.describe(exc), exc_info=exc)
+    else:
+        logger.warning("%s: análise falhou — %s", provider, ai_errors.describe(exc))
+
+
 def _analyze_with_claude(
     anthropic_api_key: str,
     exam_images: list[tuple[bytes, str]],
@@ -992,6 +1046,7 @@ def _analyze_with_claude(
     posthog_distinct_id: str | None = None,
     stop_at: Callable[[], float] | None = None,
     keep_partial: bool = False,
+    errors: dict[str, BaseException] | None = None,
 ) -> tuple[str, dict | None] | None:
     """Análise independente com Claude. Retorna (texto, uso_de_tokens) ou None em caso de falha.
 
@@ -1029,8 +1084,10 @@ def _analyze_with_claude(
             message = stream.get_final_message()
         logger.info("Claude: análise concluída.")
         return _close_truncated_text(message), _extract_claude_usage(_CLAUDE_MODEL, message)
-    except Exception:
-        logger.warning("Claude: análise falhou.", exc_info=True)
+    except Exception as exc:
+        _log_provider_failure("Claude", exc)
+        if errors is not None:
+            errors["Claude"] = exc
         return None
 
 
@@ -1152,7 +1209,7 @@ RELATÓRIO DE CONSENSO FINAL:"""
         logger.info("Síntese: relatório de consenso concluído.")
         return _close_truncated_text(message), _extract_claude_usage(_CLAUDE_MODEL, message)
     except Exception:
-        logger.warning("Síntese falhou. Retornando análise Gemini.", exc_info=True)
+        _warn_ai_failure("Síntese falhou. Retornando análise Gemini.")
         return gemini_analysis, None
 
 
@@ -1172,9 +1229,11 @@ def _run_dual_analysis(
     ai_session_id: str | None = None,
     ai_trace_id: str | None = None,
     posthog_distinct_id: str | None = None,
+    errors: dict[str, BaseException] | None = None,
 ) -> tuple[str, str, list[dict]]:
     """
-    Executa Gemini e Claude em paralelo.
+    Executa Gemini e Claude em paralelo. Falhas de cada provedor vão para
+    `errors` ({"Gemini": exc, "Claude": exc}) quando informado.
     Retorna (gemini_text, claude_text_or_empty, uso_de_tokens).
 
     Uma thread em Python não pode ser interrompida: a chamada que estourar o
@@ -1201,8 +1260,10 @@ def _run_dual_analysis(
     claude_result = ""
     usage: list[dict] = []
     try:
+        if errors is None:
+            errors = {}
         gemini_future = executor.submit(
-            _generate_with_retry,
+            _with_trace(_generate_with_retry),
             gemini_client,
             gemini_model,
             gemini_parts,
@@ -1215,7 +1276,7 @@ def _run_dual_analysis(
         )
         gemini_future.add_done_callback(lambda f: gemini_failed.set() if not f.cancelled() and f.exception() is not None else None)
         claude_future = executor.submit(
-            _analyze_with_claude,
+            _with_trace(_analyze_with_claude),
             anthropic_api_key,
             exam_images,
             exam_type,
@@ -1228,6 +1289,7 @@ def _run_dual_analysis(
             ai_trace_id,
             posthog_distinct_id,
             _claude_stop_at,
+            errors=errors,
         )
 
         done, pending = concurrent.futures.wait(
@@ -1242,10 +1304,12 @@ def _run_dual_analysis(
                 gemini_usage = _extract_gemini_usage(gemini_model, gemini_response)
                 if gemini_usage:
                     usage.append(gemini_usage)
-            except Exception:
-                logger.warning("Dual AI: Gemini falhou.", exc_info=True)
+            except Exception as exc:
+                _log_provider_failure("Gemini", exc)
+                errors["Gemini"] = exc
         else:
             logger.warning("Dual AI: Gemini excedeu o orçamento de tempo; seguindo com fallback disponível.")
+            errors["Gemini"] = TimeoutError("Gemini excedeu o orçamento de tempo da análise.")
             cancel_event.set()
             _report_late_usage(gemini_future, on_late_usage, lambda r: _extract_gemini_usage(gemini_model, r))
 
@@ -1256,10 +1320,12 @@ def _run_dual_analysis(
                     claude_result, claude_usage_item = claude_pair
                     if claude_usage_item:
                         usage.append(claude_usage_item)
-            except Exception:
-                logger.warning("Dual AI: Claude falhou.", exc_info=True)
+            except Exception as exc:
+                _log_provider_failure("Claude", exc)
+                errors["Claude"] = exc
         else:
             logger.warning("Dual AI: Claude excedeu o orçamento de tempo; seguindo sem análise independente.")
+            errors.setdefault("Claude", TimeoutError("Claude excedeu o orçamento de tempo da análise."))
             _report_late_usage(claude_future, on_late_usage, lambda pair: pair[1] if pair else None)
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
@@ -1324,7 +1390,12 @@ def _produce_final_analysis(
     Executa a análise (dual Gemini+Claude quando anthropic_api_key é fornecida,
     senão apenas Gemini; apenas Claude quando gemini_client é None) e retorna
     (texto_final, modelo_usado, uso_de_tokens).
+
+    Sem laudo de nenhum provedor, levanta AIProvidersUnavailable com a causa de
+    cada um (sem crédito, chave inválida, limite, tempo…), não um TimeoutError
+    genérico.
     """
+    errors: dict[str, BaseException] = {}
     if gemini_client is None:
         logger.info("Gemini indisponível: executando apenas Claude...")
         claude_pair = _analyze_with_claude(
@@ -1341,9 +1412,10 @@ def _produce_final_analysis(
             posthog_distinct_id,
             stop_at=(lambda: deadline) if deadline else None,
             keep_partial=True,
+            errors=errors,
         )
         if not claude_pair:
-            raise RuntimeError("Claude: análise falhou e o Gemini está indisponível.")
+            raise AIProvidersUnavailable(errors or {"Claude": RuntimeError("análise falhou sem detalhe")})
         claude_text, claude_usage = claude_pair
         return claude_text, _CLAUDE_MODEL, [claude_usage] if claude_usage else []
 
@@ -1380,6 +1452,7 @@ def _produce_final_analysis(
         ai_session_id,
         ai_trace_id,
         posthog_distinct_id,
+        errors=errors,
     )
     if gemini_text and claude_text and not _deadline_expired(deadline, reserve_seconds=_SYNTHESIS_RESERVE_SECONDS):
         _notify(on_progress, "consenso")
@@ -1405,6 +1478,8 @@ def _produce_final_analysis(
     elif claude_text:
         final_analysis = claude_text
         model_used = f"{_CLAUDE_MODEL} → consenso rápido"
+    elif errors:
+        raise AIProvidersUnavailable(errors)
     else:
         raise TimeoutError("A análise excedeu o limite de tempo antes de gerar um laudo.")
     return final_analysis, model_used, usage
@@ -1491,7 +1566,7 @@ def _refine_findings(
     refined = [dict(m) for m in marcacoes]
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(marcacoes)) or 1)
     try:
-        futures = {executor.submit(_one, m): i for i, m in enumerate(marcacoes)}
+        futures = {executor.submit(_with_trace(_one), m): i for i, m in enumerate(marcacoes)}
         done, _ = concurrent.futures.wait(futures, timeout=_remaining_seconds(deadline, _ANNOTATION_TIMEOUT_SECONDS))
         for future in done:
             try:
@@ -1505,6 +1580,67 @@ def _refine_findings(
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
     return refined, usage
+
+
+def _refine_findings_claude(
+    anthropic_api_key: str,
+    exam_images: list[tuple[bytes, str]],
+    marcacoes: list[dict],
+    deadline: float,
+    posthog_client=None,
+    ai_session_id: str | None = None,
+    ai_trace_id: str | None = None,
+    posthog_distinct_id: str | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """Refinamento com zoom pelo Claude (sem Gemini): todos os recortes numa chamada.
+
+    Mesma ideia do _refine_findings (cada achado revisto num recorte ampliado),
+    mas em lote — uma chamada só, em vez de uma por achado — e com a caixa em
+    pixels do recorte. Marcação sem refinamento útil fica com a 1ª estimativa.
+    """
+    refined = [dict(m) for m in marcacoes]
+    crops, owners, sizes, items = [], [], [], []
+    for index, marcacao in enumerate(marcacoes):
+        window = annotations.crop_window(marcacao["box_2d"])
+        crop = _zoomed_crop(exam_images[marcacao["imagem"] - 1][0], window)
+        if crop is None:
+            continue
+        try:
+            with Image.open(io.BytesIO(crop[0])) as img:
+                width, height = img.size
+        except Exception:
+            continue
+        crops.append(crop)
+        owners.append((index, window))
+        sizes.append((width, height))
+        items.append((marcacao["estrutura"], marcacao["local"], width, height))
+    if not crops:
+        return refined, []
+
+    content = []
+    for number, (data, mime) in enumerate(crops, 1):
+        content += [
+            {"type": "text", "text": f"Recorte {number}:"},
+            {"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.standard_b64encode(data).decode("utf-8")}},
+        ]
+    content.append({"type": "text", "text": annotations.build_batch_refinement_prompt(items)})
+    try:
+        client = _make_anthropic_client(anthropic_api_key, _remaining_seconds(deadline, 20), posthog_client)
+        message = client.messages.create(
+            model=_CLAUDE_MODEL,
+            max_tokens=200 + 60 * len(crops),
+            messages=[{"role": "user", "content": content}],
+            timeout=_remaining_seconds(deadline, 20),
+            **_posthog_generation_kwargs(ai_session_id, ai_trace_id, posthog_distinct_id),
+        )
+    except Exception:
+        _warn_ai_failure("Refinamento das marcações (Claude) falhou; ficam as caixas da 1ª passada.")
+        return refined, []
+    boxes = annotations.parse_batch_refinement(message.content[0].text, sizes)
+    for number, (index, window) in enumerate(owners, 1):
+        refined[index]["box_2d"] = annotations.refined_box(window, boxes.get(number), marcacoes[index]["box_2d"])
+    usage = _extract_claude_usage(_CLAUDE_MODEL, message)
+    return refined, [usage] if usage else []
 
 
 def _locate_findings(
@@ -1528,7 +1664,11 @@ def _locate_findings(
     ampliado (_refine_findings). Qualquer falha devolve as marcações que deu
     para obter (ou []) — o laudo nunca depende delas.
     """
-    prompt = annotations.build_localization_prompt(analysis, len(exam_images))
+    excerpt = annotations.findings_excerpt(analysis)
+    if not annotations.has_localizable_findings(excerpt):
+        logger.info("Marcação dispensada: o laudo não tem achado para localizar.")
+        return [], []
+    prompt = annotations.build_localization_prompt(excerpt, len(exam_images))
     gemini_parts, claude_content = _exam_images_with_labels(exam_images)
     own_deadline = time.monotonic() + _ANNOTATION_TIMEOUT_SECONDS
     deadline = min(deadline, own_deadline) if deadline else own_deadline
@@ -1563,7 +1703,7 @@ def _locate_findings(
                 usage += refine_usage
             return marcacoes, usage
         except Exception:
-            logger.warning("Marcação dos achados (Gemini) falhou.", exc_info=True)
+            _warn_ai_failure("Marcação dos achados (Gemini) falhou.")
             if not anthropic_api_key:
                 return [], []
 
@@ -1578,11 +1718,19 @@ def _locate_findings(
             timeout=_remaining_seconds(deadline, 20),
             **_posthog_generation_kwargs(ai_session_id, ai_trace_id, posthog_distinct_id),
         )
-        usage = _extract_claude_usage(_CLAUDE_MODEL, message)
-        return annotations.parse_localization(message.content[0].text, len(exam_images)), [usage] if usage else []
+        usage = [u for u in [_extract_claude_usage(_CLAUDE_MODEL, message)] if u]
+        marcacoes = annotations.parse_localization(message.content[0].text, len(exam_images))
     except Exception:
-        logger.warning("Marcação dos achados (Claude) falhou.", exc_info=True)
+        _warn_ai_failure("Marcação dos achados (Claude) falhou.")
         return [], []
+    # Segunda passada com zoom, como no caminho do Gemini.
+    if _ANNOTATION_REFINE and marcacoes and not _deadline_expired(deadline, reserve_seconds=4):
+        marcacoes, refine_usage = _refine_findings_claude(
+            anthropic_api_key, exam_images, marcacoes, deadline, posthog_client,
+            ai_session_id, ai_trace_id, posthog_distinct_id,
+        )
+        usage += refine_usage
+    return marcacoes, usage
 
 
 # ── Exames estruturados: dinamometria e laboratoriais ─────────────────────────
@@ -1743,7 +1891,7 @@ def _generate_structured_text(
             return provider()
         except Exception as exc:
             last_exc = exc
-            logger.warning("Geração falhou (%s); tentando o outro provedor.", provider.__name__, exc_info=True)
+            _warn_ai_failure("Geração falhou (%s); tentando o outro provedor.", provider.__name__)
     raise last_exc or RuntimeError("Nenhum provedor de IA disponível.")
 
 
@@ -1756,6 +1904,35 @@ def _generate_structured_text(
 _EXAM_SCREENING_ENABLED = os.environ.get("EXAM_SCREENING_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 _EXAM_SCREENING_TIMEOUT_SECONDS = float(os.environ.get("EXAM_SCREENING_TIMEOUT_SECONDS", "10"))
 _SCREENING_DESCRIPTION_MAX_CHARS = 60
+# A triagem só decide "exame / documento / outra coisa": não precisa de detalhe
+# fino. Imagens reduzidas para este lado maior custam ~1/5 dos tokens de imagem
+# do Claude (≈ largura×altura/750) e o resultado é o mesmo — na dúvida a imagem
+# passa de qualquer forma. 0 desliga a redução.
+_SCREENING_IMAGE_EDGE_PX = int(os.environ.get("SCREENING_IMAGE_EDGE_PX", "512"))
+
+
+def _downscaled_for_screening(exam_images: list[tuple[bytes, str]]) -> list[tuple[bytes, str]]:
+    """Cópias reduzidas das imagens para a triagem (PDF e falhas seguem como estão)."""
+    if _SCREENING_IMAGE_EDGE_PX <= 0:
+        return exam_images
+    reduced = []
+    for data, mime in exam_images:
+        if not str(mime).startswith("image/"):
+            reduced.append((data, mime))
+            continue
+        try:
+            with Image.open(io.BytesIO(data)) as img:
+                if max(img.size) <= _SCREENING_IMAGE_EDGE_PX:
+                    reduced.append((data, mime))
+                    continue
+                small = img.convert("L" if img.mode in {"L", "I;16", "I;16B", "I;16L", "I", "F"} else "RGB")
+                small.thumbnail((_SCREENING_IMAGE_EDGE_PX, _SCREENING_IMAGE_EDGE_PX), Image.Resampling.LANCZOS)
+                buffer = io.BytesIO()
+                small.save(buffer, format="JPEG", quality=85)
+            reduced.append((buffer.getvalue(), "image/jpeg"))
+        except Exception:
+            reduced.append((data, mime))
+    return reduced
 
 _SCREENING_PROMPT = (
     "Você faz a triagem dos arquivos enviados a um serviço que analisa exames médicos de imagem.\n\n"
@@ -1770,10 +1947,21 @@ _SCREENING_PROMPT = (
     "paisagens, comida, objetos, veículos, memes, desenhos, capturas de tela de sites ou aplicativos "
     "não médicos, fotos da pele ou de partes do corpo sem exame de imagem.\n\n"
     'Na dúvida, escolha "exame". Use "outro" somente quando estiver claro que não é exame nem documento médico.\n\n'
-    "Responda APENAS com JSON, sem texto fora dele:\n"
-    '{"imagens": [{"numero": 1, "tipo": "exame", "descricao": "ressonância do joelho"}]}\n'
+    "Informe também a região anatômica dos exames de imagem, numa destas palavras-chave:\n"
+    + _REGION_GUIDE
+    + "\nResponda APENAS com JSON, sem texto fora dele:\n"
+    '{"imagens": [{"numero": 1, "tipo": "exame", "descricao": "ressonância do joelho"}], "regiao": "joelho"}\n'
     '"descricao": no máximo 6 palavras, em português, dizendo o que a imagem mostra.'
 )
+
+
+def _screened_region(text: str) -> str | None:
+    """Região informada pela triagem (uma de _VALID_REGIONS) ou None."""
+    from core.annotations import _extract_json
+
+    data = _extract_json(text)
+    region = str(data.get("regiao") or "").strip().lower() if isinstance(data, dict) else ""
+    return region if region in _VALID_REGIONS else None
 
 
 def _rejected_images(text: str, num_images: int) -> list[tuple[int, str]]:
@@ -1824,8 +2012,11 @@ def screen_exam_images(
     ai_trace_id: str | None = None,
     posthog_distinct_id: str | None = None,
     posthog_client=None,
+    detected: dict | None = None,
 ) -> list[dict]:
     """Confere se as imagens são de exame. Retorna o uso de tokens da triagem.
+
+    detected: recebe {"regiao": ...} quando a triagem identifica a região.
 
     Levanta ExamReadError (mensagem para o usuário) quando alguma imagem
     claramente não é exame nem documento médico.
@@ -1837,7 +2028,7 @@ def screen_exam_images(
             gemini_client,
             model_name,
             anthropic_api_key,
-            exam_images,
+            _downscaled_for_screening(exam_images),
             _SCREENING_PROMPT,
             screening_deadline,
             prefer_claude=False,
@@ -1848,9 +2039,11 @@ def screen_exam_images(
             posthog_client=posthog_client,
         )
     except Exception:
-        logger.warning("Triagem das imagens indisponível; a análise segue sem ela.", exc_info=True)
+        _warn_ai_failure("Triagem das imagens indisponível; a análise segue sem ela.")
         return []
     usage = [item] if item else []
+    if detected is not None:
+        detected["regiao"] = _screened_region(text)
     rejected = _rejected_images(text, len(exam_images))
     if not rejected:
         return usage
@@ -1936,7 +2129,7 @@ def _analyze_structured_exam(
         if item:
             usage.append(item)
     except Exception:
-        logger.warning("Exame estruturado: interpretação indisponível; laudo segue só com as tabelas.", exc_info=True)
+        _warn_ai_failure("Exame estruturado: interpretação indisponível; laudo segue só com as tabelas.")
 
     models = [f"{extraction_model} (leitura)"]
     if interpretation_model:
@@ -2053,7 +2246,7 @@ def correlate_patient_exams(
     laudo_idioma "en": o parecer é escrito direto em inglês (os laudos de origem
     podem estar em qualquer um dos dois idiomas).
     """
-    use_gemini = bool(api_key) and not (anthropic_api_key and _gemini_circuit_is_open())
+    use_gemini = bool(api_key) and gemini_enabled() and not (anthropic_api_key and _gemini_circuit_is_open())
     if not use_gemini and not anthropic_api_key:
         raise RuntimeError("Nenhum provedor de IA configurado.")
     gemini_client = _make_gemini_client(api_key, posthog_client) if use_gemini else None
@@ -2142,7 +2335,7 @@ def _transcribe_evaluation(
         )
         texto = raciocinio.limpar_avaliacao(response.text or "")
     except Exception:
-        logger.warning("Transcrição do áudio da avaliação falhou.", exc_info=True)
+        _warn_ai_failure("Transcrição do áudio da avaliação falhou.")
         return "", None, "Não foi possível ouvir o áudio da avaliação. Tente gravar de novo ou escreva a avaliação."
     if not texto or set(texto.replace("[inaudível]", "").strip()) <= set(" .,"):
         return "", _extract_gemini_usage(model_name, response), ("O áudio da avaliação ficou inaudível. Tente gravar de novo, mais perto do microfone, ou escreva a avaliação.")
@@ -2186,7 +2379,7 @@ def _add_clinical_reasoning(
         if not bloco:
             raise ValueError("raciocínio sem todas as partes")
     except Exception:
-        logger.warning("Raciocínio clínico falhou; o laudo segue sem o bloco.", exc_info=True)
+        _warn_ai_failure("Raciocínio clínico falhou; o laudo segue sem o bloco.")
         result["raciocinio_falhou"] = True
         return result
     result["analysis"] = raciocinio.com_raciocinio(laudo, bloco)
@@ -2270,7 +2463,7 @@ def analyze_exam_from_bytes(
         ai_session_id = None
     # Sem chave do Gemini ou com o circuito aberto (erro de permissão recente),
     # e com Claude disponível: análise só com Claude.
-    use_gemini = bool(api_key) and not (anthropic_api_key and _gemini_circuit_is_open())
+    use_gemini = bool(api_key) and gemini_enabled() and not (anthropic_api_key and _gemini_circuit_is_open())
     if not use_gemini and not anthropic_api_key:
         raise RuntimeError("Nenhum provedor de IA configurado.")
     gemini_client = _make_gemini_client(api_key, posthog_client) if use_gemini else None
@@ -2336,6 +2529,7 @@ def analyze_exam_from_bytes(
         )
 
     screening_usage: list[dict] = []
+    screened: dict = {}
     if _EXAM_SCREENING_ENABLED:
         _notify(on_progress, "verificando_imagens")
         screening_usage = screen_exam_images(
@@ -2349,20 +2543,23 @@ def analyze_exam_from_bytes(
             ai_trace_id=ai_trace_id,
             posthog_distinct_id=posthog_distinct_id,
             posthog_client=posthog_client,
+            detected=screened,
         )
 
     if gemini_client is not None and anthropic_api_key and _gemini_circuit_is_open():
         gemini_client = None  # a triagem acabou de receber erro de permissão/chave do Gemini
 
     keyword_type = detect_exam_type(exam_filename, user_description)
+    screened_region = screened.get("regiao") if screened.get("regiao") != "geral" else None
     if keyword_type != "geral":
         exam_type = keyword_type
         logger.debug("Tipo de exame detectado por keywords: %s", exam_type)
-    elif gemini_client is None:
+    elif gemini_client is None and not screened_region:
         exam_type = keyword_type
     else:
         _notify(on_progress, "identificando_regiao")
-        visual_type = (
+        # A triagem já viu as imagens e informou a região: sem chamada extra.
+        visual_type = screened_region or (
             detect_exam_type_from_image(
                 gemini_client,
                 exam_images[0][0],
@@ -2373,7 +2570,7 @@ def analyze_exam_from_bytes(
                 ai_trace_id,
                 posthog_distinct_id,
             )
-            if exam_images and not _deadline_expired(deadline, reserve_seconds=_DETECTION_RESERVE_SECONDS)
+            if gemini_client is not None and exam_images and not _deadline_expired(deadline, reserve_seconds=_DETECTION_RESERVE_SECONDS)
             else None
         )
         if visual_type == "pelve_feminina":
@@ -2449,7 +2646,7 @@ def analyze_exam_from_bytes(
     # paciente). Roda em paralelo com a marcação das imagens.
     references_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     references_future = references_executor.submit(
-        pubmed.find_references,
+        _with_trace(pubmed.find_references),
         final_analysis,
         exam_type,
         user_description,

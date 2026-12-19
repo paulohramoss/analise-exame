@@ -1,5 +1,6 @@
 """Formatação para templates, leitura de formulários e mensagens ao usuário."""
 
+import logging
 from datetime import date, datetime
 
 from flask import request
@@ -237,27 +238,35 @@ def gemini_key_missing_message() -> str:
 def ai_error_response(exc: Exception) -> tuple[str, int]:
     """Mensagem para o usuário e status HTTP para uma falha da análise por IA.
 
-    Antes cada rota tinha a própria cadeia de ifs (com textos diferentes para o
-    mesmo erro). Detalhes de configuração só aparecem em ambiente local.
+    A causa vem de core.ai_errors (sem crédito, chave inválida, limite,
+    sobrecarga, tempo). A mensagem leva o código do erro (início do trace_id)
+    para o suporte achar o log; admin vê também o detalhe de cada provedor.
+    Detalhes de configuração só aparecem em ambiente local.
     """
-    from core import ai_monitor
+    from flask import g, has_request_context
+
+    from core import ai_errors, ai_monitor
     from core.analyzer import ExamReadError
+    from core.logging_config import current_trace_id
 
     if isinstance(exc, ExamReadError):
         return str(exc), 422
-    ai_monitor.registrar("erro_provedor", type(exc).__name__)
-    error_lower = str(exc).lower()
-    code = getattr(exc, "code", None)
-    if "api key not valid" in error_lower or "invalid api key" in error_lower or "api_key_invalid" in error_lower:
-        if config.is_local_runtime():
-            return "Erro de autenticação: chave do Gemini inválida. Verifique GEMINI_API_KEY no arquivo .env local.", 503
-        return "Serviço de análise temporariamente indisponível. A equipe já foi notificada.", 503
-    if code == 403 or "permission_denied" in error_lower:
-        return "Erro de permissão na API de IA. A equipe já foi notificada.", 503
-    if "quota" in error_lower or "rate limit" in error_lower or "resource_exhausted" in error_lower:
-        return "Limite de requisições atingido. Aguarde alguns instantes e tente novamente.", 429
-    if code == 503 or "unavailable" in error_lower or "overloaded" in error_lower:
-        return "O serviço de IA está temporariamente sobrecarregado. Aguarde alguns segundos e tente novamente.", 503
-    if code == 404 or "not found" in error_lower:
-        return "Modelo de IA temporariamente indisponível. Tente novamente em instantes.", 503
-    return "Não foi possível processar o exame. Tente novamente.", 500
+    kind = ai_errors.classify(exc)
+    ai_monitor.registrar_falha_provedor(kind, ai_errors.describe(exc))
+    if kind == "chave_invalida" and config.is_local_runtime():
+        return "Erro de autenticação: chave de IA inválida. Verifique GEMINI_API_KEY/ANTHROPIC_API_KEY no arquivo .env local.", 503
+    if kind == "sem_credito" and config.is_local_runtime():
+        return f"Provedor de IA sem crédito: {ai_errors.describe(exc)}", 503
+    is_admin = bool(has_request_context() and g.get("is_admin"))
+    return ai_errors.user_message(exc, trace_id=current_trace_id(), is_admin=is_admin)
+
+
+def log_analysis_failure(log: logging.Logger, contexto: str, exc: Exception) -> None:
+    """Log de erro de uma análise que falhou: causa numa linha (legível no
+    Vercel); traceback só quando a falha não é de provedor conhecida."""
+    from core import ai_errors
+
+    if ai_errors.classify(exc) == "desconhecido":
+        log.exception("Falha na análise (%s): %s", contexto, ai_errors.describe(exc))
+    else:
+        log.error("Falha na análise (%s): %s", contexto, exc)
