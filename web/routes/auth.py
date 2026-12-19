@@ -6,7 +6,7 @@ import logging
 from flask import Blueprint, flash, g, make_response, redirect, render_template, request, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from core import cost_tracking, db, mailer
+from core import ai_monitor, cost_tracking, db, mailer
 from core.email_validation import validar_email_cadastro
 from web import accounts, config, posthog, security
 from web.extensions import rate_limit
@@ -64,7 +64,29 @@ def admin_custos():
         alert_ratio=ratio_limit,
         alert_minimum=minimum,
         persistent=cost_tracking.has_persistent_storage(),
+        falhas_ia=ai_monitor.resumo_do_dia(),
+        prontuario_chave=_estado_chave_prontuario(),
+        ai_alert_threshold=ai_monitor.limite_alerta(),
+        ai_slow_seconds=ai_monitor.limite_lenta_segundos(),
     )
+
+
+def _estado_chave_prontuario() -> dict:
+    """Impressão digital da chave do prontuário (não revela a chave) e se bate com a esperada."""
+    import os
+
+    from core import patient_crypto
+
+    esperada = os.environ.get("PRONTUARIO_KEY_FINGERPRINT", "").strip().lower()
+    return {
+        "configurada": patient_crypto.is_configured() or patient_crypto.fingerprint_mismatch(),
+        "impressao": patient_crypto.fingerprint() if os.environ.get("PRONTUARIO_ENCRYPTION_KEY", "").strip() else "",
+        "esperada": esperada,
+        "confere": bool(esperada) and not patient_crypto.fingerprint_mismatch(),
+        "antigas": len([k for k in os.environ.get("PRONTUARIO_ENCRYPTION_KEYS_ANTIGAS", "").split(",") if k.strip()]),
+        # Abrir o painel também fixa a impressão digital no banco, se ainda não estiver.
+        "banco": db.estado_chave_fixada() if os.environ.get("PRONTUARIO_ENCRYPTION_KEY", "").strip() else {},
+    }
 
 
 @bp.route("/admin/sair")
@@ -86,7 +108,8 @@ def acesso():
 
 
 @bp.route("/acesso/verificar", methods=["POST"])
-@rate_limit("ACESSO_RATE_LIMIT", "5 per hour")
+@rate_limit("ACESSO_RATE_LIMIT", "5 per hour", key_func=security.rate_limit_key_email)
+@rate_limit("ACESSO_IP_RATE_LIMIT", "120 per hour")
 def acesso_verificar():
     """Envia, para o e-mail da compra, um link para (re)definir a senha e entrar.
 
@@ -139,7 +162,8 @@ def premium_logout():
 # ── Login com e-mail e senha ──────────────────────────────────────────────────
 
 @bp.route("/login", methods=["GET", "POST"])
-@rate_limit("LOGIN_RATE_LIMIT", "10 per 15 minutes", methods=["POST"])
+@rate_limit("LOGIN_RATE_LIMIT", "10 per 15 minutes", methods=["POST"], key_func=security.rate_limit_key_email)
+@rate_limit("LOGIN_IP_RATE_LIMIT", "300 per hour", methods=["POST"])
 def login():
     """Tela de login para clientes com senha cadastrada."""
     if security.is_premium(request):

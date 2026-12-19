@@ -153,8 +153,15 @@ Migration `2026-11-14-perfil-profissional-termo-erros-ia.sql`.
   `cliente_id` (`core/db.py`). O admin tem conta própria (`accounts.admin_cliente_id`)
   e vê só os pacientes que ele cadastrou, nunca os dos profissionais.
 - Nome e CPF são cifrados com Fernet em `core/patient_crypto.py`, com a chave
-  `PRONTUARIO_ENCRYPTION_KEY` (separada do `FLASK_SECRET_KEY`). Perder ou trocar
-  a chave torna esses campos ilegíveis. Como o nome só existe decifrado, a busca
+  `PRONTUARIO_ENCRYPTION_KEY` (separada do `FLASK_SECRET_KEY`). Perder a chave
+  torna esses campos ilegíveis. Trocar é possível sem perda: chaves antigas em
+  `PRONTUARIO_ENCRYPTION_KEYS_ANTIGAS` (MultiFernet) e `scripts/prontuario_chaves.py`
+  (`verificar`, `rotacionar --aplicar`, `impressao`). `PRONTUARIO_KEY_FINGERPRINT`
+  trava o prontuário se a chave configurada não for a esperada. Sem ela, a
+  impressão digital é fixada no 1º uso em `config_seguranca` (só se a chave abre
+  os pacientes já gravados); chave diferente bloqueia a gravação de pacientes, e
+  uma rotação com a chave antiga em `PRONTUARIO_ENCRYPTION_KEYS_ANTIGAS` atualiza
+  a impressão digital sozinha. Como o nome só existe decifrado, a busca
   e a ordenação por nome são feitas na aplicação.
 - Nome e CPF nunca vão para os provedores de IA. Ao escolher o paciente na nova
   análise, só idade, sexo e o resumo dos tratamentos pré-preenchem o contexto clínico.
@@ -187,4 +194,14 @@ Prazos aplicados diariamente por `aplicar_retencao_dados()` (pg_cron, migration
 
 A descrição clínica passa por `core/privacy.py` (remove nome, CPF, CNS, RG,
 telefone, e-mail e data de nascimento) antes de ir aos modelos de IA e ao banco.
+
+## Idioma do laudo
+
+- `analises.idioma` (`pt-BR` padrão, ou `en`; migration `2026-11-25-idioma-laudo.sql`).
+- A análise é sempre feita em português; com `en`, o laudo pronto, os nomes e locais dos
+  achados marcados e os textos dos padrões laboratoriais são traduzidos no fim
+  (`core/idioma.py`, prazo próprio `TRANSLATION_TIMEOUT_SECONDS`). Se a tradução falhar,
+  o laudo é gravado em português (`idioma = 'pt-BR'`).
+- O parecer de correlação e a explicação para o paciente são escritos direto no idioma.
+- Sem a migration, laudos em inglês são gravados sem o campo e abrem com os rótulos em português.
 

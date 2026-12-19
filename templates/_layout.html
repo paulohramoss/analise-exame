@@ -36,10 +36,13 @@
 {# Navegação de quem está logado: mesma ordem e destaque em todas as páginas.
    current: "analise" | "pacientes" | "historico" | "dashboard" | "conta" | "" #}
 {% macro app_nav(current="") -%}
+<a href="/hoje" class="btn-secondary{{ ' is-current' if current == 'hoje' }}"{% if current == 'hoje' %} aria-current="page"{% endif %}>Hoje</a>
+<a href="/busca" class="btn-ghost{{ ' is-current' if current == 'busca' }}" aria-label="Buscar"{% if current == 'busca' %} aria-current="page"{% endif %}>{{ icon("search", 18) }}</a>
 <a href="/pacientes" class="btn-secondary{{ ' is-current' if current == 'pacientes' }}"{% if current == 'pacientes' %} aria-current="page"{% endif %}>Pacientes</a>
 <a href="/laudos" class="btn-secondary{{ ' is-current' if current == 'historico' }}"{% if current == 'historico' %} aria-current="page"{% endif %}>Histórico</a>
 <a href="/clinica/dashboard" class="btn-secondary{{ ' is-current' if current == 'dashboard' }}"{% if current == 'dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
 {% if current != 'analise' %}<a href="/" class="btn-primary">Nova análise</a>{% endif %}
+{% if g.get('instituicao') and g.instituicao.get('papel') == 'coordenador' %}<a href="/instituicao" class="btn-secondary{{ ' is-current' if current == 'instituicao' }}"{% if current == 'instituicao' %} aria-current="page"{% endif %}>Instituição</a>{% endif %}
 <a href="/conta" class="btn-ghost{{ ' is-current' if current == 'conta' }}"{% if current == 'conta' %} aria-current="page"{% endif %}>Meus dados</a>
 <a href="/premium/logout" class="btn-ghost">Sair</a>
 {%- endmacro %}
@@ -64,6 +67,7 @@
     "shield": '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
     "paperclip": '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     "user": '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+    "mic": '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
     "upload": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
     "image": '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
     "search": '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
@@ -87,6 +91,11 @@
     "activity": '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
     "users": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     "plus": '<path d="M5 12h14"/><path d="M12 5v14"/>',
+    "edit": '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    "target": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    "bell": '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    "calendar": '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>',
+    "git-compare": '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>',
 } %}
 
 {% macro icon(name, size=18, cls="") -%}

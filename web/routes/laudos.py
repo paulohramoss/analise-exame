@@ -2,7 +2,7 @@
 
 from flask import Blueprint, flash, g, jsonify, redirect, render_template, request, url_for
 
-from core import annotations, cost_tracking, db, lab_tests, patient_report
+from core import annotations, cost_tracking, db, institucional, lab_tests, laudo_edicao, patient_report
 from core import professional_register as registro
 from web import costs, posthog, presentation
 from web.extensions import rate_limit
@@ -46,29 +46,81 @@ def laudo_detalhe(analise_id: str):
         flash("Laudo não encontrado no histórico deste acesso.", "error")
         return redirect(url_for("laudos.laudos"))
 
+    laudo_idioma = db.buscar_idioma_analise(row["id"])
     return render_template(
         "laudo_detalhe.html",
         laudo=row,
+        laudo_idioma=laudo_idioma,
         analysis=row.get("analise_completa") or "",
         analysis_id=row.get("id"),
-        exam_type=presentation.format_exam_label(row.get("tipo_exame")),
+        exam_type=(presentation.exam_type_label(row.get("tipo_exame"), laudo_idioma) if laudo_idioma == "en"
+                   else presentation.format_exam_label(row.get("tipo_exame"))),
         user_description=row.get("descricao_usuario") or "",
         responsible=presentation.responsible_info_from_row(row),
         consensus=presentation.build_consensus_info(row.get("modelo_ia") or "", row.get("analise_completa") or ""),
         annotations=annotations.sanitize_stored(row.get("marcacoes"), row.get("num_imagens")),
-        lab_dashboard=_lab_dashboard(row),
+        lab_dashboard=_lab_dashboard(row, laudo_idioma),
         can_patient_report=bool(g.get("cliente_id")) and row.get("cliente_id") == g.get("cliente_id"),
+        can_edit=_is_owner(row),
+        edicao=db.buscar_edicao_laudo(row["id"], g.get("cliente_id"), include_all=bool(g.get("is_admin"))),
         **_patient_link_context(row),
     )
 
 
-def _lab_dashboard(row: dict) -> dict | None:
+def _is_owner(row: dict) -> bool:
+    """Só o dono edita o laudo — nem o admin assina embaixo do laudo de outro profissional."""
+    return bool(g.get("cliente_id")) and row.get("cliente_id") == g.get("cliente_id")
+
+
+@bp.route("/laudos/<analise_id>/editar", methods=["POST"])
+@premium_required
+@rate_limit("LAUDO_EDIT_RATE_LIMIT", "120 per hour")
+def editar_laudo(analise_id: str):
+    """O profissional corrige, apaga ou acrescenta achados; a versão da IA fica guardada."""
+    g.modo = "premium"
+    cliente_id = g.get("cliente_id")
+    row = db.buscar_analise(analise_id, cliente_id=cliente_id) if cliente_id else None
+    if not row:
+        flash("Laudo não encontrado no histórico deste acesso.", "error")
+        return redirect(url_for("laudos.laudos"))
+    voltar = redirect(url_for("laudos.laudo_detalhe", analise_id=analise_id))
+
+    restaurar = request.form.get("acao") == "restaurar_ia"
+    edicao = db.buscar_edicao_laudo(analise_id, cliente_id)
+    texto_ia = (edicao or {}).get("analise_ia") or row.get("analise_completa") or ""
+    texto = laudo_edicao.normalizar(texto_ia if restaurar else request.form.get("analise", ""))
+
+    if not texto:
+        flash("O laudo não pode ficar vazio. Para descartar, exclua o laudo do histórico.", "error")
+        return voltar
+    if len(texto) > laudo_edicao.MAX_CHARS:
+        flash("O laudo ficou longo demais para salvar.", "error")
+        return voltar
+    if texto == laudo_edicao.normalizar(row.get("analise_completa") or ""):
+        flash("Nada mudou no laudo.", "info")
+        return voltar
+
+    resumo = laudo_edicao.resumir(texto_ia, texto)
+    if not db.salvar_edicao_laudo(analise_id, cliente_id, texto, texto_ia, resumo):
+        flash("Não foi possível salvar a edição agora. Tente novamente.", "error")
+        return voltar
+    posthog.track(
+        "laudo_restaurado_ia" if restaurar else "laudo_editado",
+        exam_type=row.get("tipo_exame") or "",
+        percentual_mantido=resumo["percentual_mantido"],
+        secoes_alteradas=len(resumo["secoes"]),
+    )
+    flash("Versão da IA restaurada." if restaurar else "Laudo atualizado. A versão da IA continua guardada.", "success")
+    return voltar
+
+
+def _lab_dashboard(row: dict, laudo_idioma: str | None = None) -> dict | None:
     """Painel visual de um laudo laboratorial salvo (só com os dados estruturados gravados)."""
     if row.get("tipo_exame") != "laboratorial":
         return None
     # O acesso ao laudo já foi conferido em _find_own_analysis: aqui basta o id.
     dados = db.buscar_dados_estruturados(row["id"], include_all=True)
-    return lab_tests.dashboard(dados)
+    return lab_tests.dashboard(dados, idioma=laudo_idioma if laudo_idioma == "en" else None)
 
 
 def _patient_link_context(row: dict) -> dict:
@@ -106,13 +158,16 @@ def relatorio_paciente(analise_id: str):
 
     texto = db.buscar_relatorio_paciente(analise_id, cliente_id)
     paciente = db.buscar_paciente(row["paciente_id"], cliente_id) if row.get("paciente_id") else None
+    laudo_idioma = db.buscar_idioma_analise(analise_id)
     return render_template(
         "relatorio_paciente.html",
+        laudo_idioma=laudo_idioma,
         analysis_id=analise_id,
         relatorio=patient_report.to_html(texto) if texto else None,
         marca=db.buscar_marca_clinica(cliente_id),
         paciente_nome=(paciente or {}).get("nome") or "",
-        exam_type=presentation.format_exam_label(row.get("tipo_exame")),
+        exam_type=(presentation.exam_type_label(row.get("tipo_exame"), laudo_idioma) if laudo_idioma == "en"
+                   else presentation.format_exam_label(row.get("tipo_exame"))),
         exam_date=row.get("created_at"),
         responsible=presentation.responsible_info_from_row(row),
     )
@@ -133,7 +188,7 @@ def gerar_relatorio_paciente(analise_id: str):
     if costs.blocked_by_cost_budget("premium"):
         flash("Limite de gasto diário atingido. Tente novamente mais tarde.", "error")
         return voltar
-    gerado = patient_report.gerar_texto(row.get("analise_completa") or "")
+    gerado = patient_report.gerar_texto(row.get("analise_completa") or "", db.buscar_idioma_analise(analise_id))
     if gerado is None:
         flash("Não foi possível gerar o relatório agora. Tente novamente em instantes.", "error")
         return voltar
@@ -142,6 +197,8 @@ def gerar_relatorio_paciente(analise_id: str):
     cost_usd = cost_tracking.estimate_cost_usd(usage["model"], usage["input_tokens"], usage["output_tokens"])
     for scope, _cap in costs.cost_budget_scopes("premium"):
         cost_tracking.add_spend(scope, cost_usd)
+    # Custo de IA conta para a instituição; o laudo já foi contado ao ser gerado.
+    institucional.registrar_uso(costs.institution_context("premium"), cost_usd, laudos=0)
 
     if not db.salvar_relatorio_paciente(analise_id, cliente_id, texto):
         flash("O relatório foi gerado, mas não pôde ser salvo. Tente novamente.", "error")
@@ -162,6 +219,9 @@ def dashboard_clinica():
     validations = db.listar_validacoes_clinicas(analysis_ids)
     feedbacks = db.listar_feedbacks_por_analises(analysis_ids)
     metrics = db.montar_metricas_dashboard(analyses, validations, feedbacks)
+    edicoes = laudo_edicao.agregar(
+        db.listar_resumos_edicao(g.get("cliente_id"), include_all=include_all), len(analyses)
+    )
 
     validated_ids = {v.get("analise_id") for v in validations if v.get("analise_id")}
     pending = [item for item in analyses if item.get("id") not in validated_ids]
@@ -172,6 +232,7 @@ def dashboard_clinica():
         analyses=analyses[:12],
         pending=pending[:12],
         validations=validations[:12],
+        edicoes=edicoes,
         is_admin=include_all,
     )
 

@@ -58,7 +58,7 @@ create table if not exists public.pagamentos (
     external_reference   text,
     plano                text,
     forma_pagamento      text,
-    status               text,
+    status               text not null default 'PENDING',
     payload_asaas        jsonb,
     lembrete_enviado_em  timestamptz,               -- lembrete de checkout abandonado já enviado
     created_at           timestamptz not null default now()
@@ -114,6 +114,14 @@ create index if not exists analises_cliente_created_idx
 -- (2026-10-31-tipos-de-exame.sql).
 alter table public.analises
     add column if not exists dados_estruturados jsonb;
+
+-- Idioma do laudo: pt-BR ou en (2026-11-25-idioma-laudo.sql).
+alter table public.analises
+    add column if not exists idioma text not null default 'pt-BR';
+alter table public.analises
+    drop constraint if exists analises_idioma_check;
+alter table public.analises
+    add constraint analises_idioma_check check (idioma in ('pt-BR', 'en'));
 
 -- Achados localizados nas imagens (2026-10-23-marcacoes-laudo.sql).
 alter table public.analises
@@ -394,3 +402,204 @@ begin
         end if;
     end loop;
 end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- EDIÇÃO DO LAUDO, METAS E LEMBRETES (2026-11-23-edicao-metas-lembretes.sql)
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Three Health AI — edição do laudo pelo profissional
+--
+-- analises.analise_ia: texto gerado pela IA, copiado na primeira edição e nunca
+-- mais alterado. analise_completa passa a ser a versão do profissional.
+-- analises.edicao_resumo: o que mudou (contagens e títulos de seção, sem texto
+-- clínico), para o painel "quanto da IA é confirmado" (core/laudo_edicao.py).
+--
+-- Idempotente. Enquanto não for aplicada, o laudo abre normalmente e só a
+-- edição fica indisponível.
+
+alter table public.analises
+    add column if not exists analise_ia      text,
+    add column if not exists editado_em      timestamptz,
+    add column if not exists edicao_resumo   jsonb;
+
+comment on column public.analises.analise_ia is
+    'Versão original da IA, preservada na primeira edição do profissional (analise_completa = versão dele).';
+
+create index if not exists analises_editadas_idx
+    on public.analises (cliente_id, editado_em desc) where editado_em is not null;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Metas por paciente e lembretes de reavaliação (core/acompanhamento.py)
+--
+-- metas_paciente: alvo numérico de um exame ("LSI quadríceps ≥ 90", "ferritina
+-- > 50") ou meta livre com prazo ("retorno ao esporte"). O progresso é calculado
+-- na hora, a partir dos valores já gravados nos laudos do paciente.
+-- lembretes: "repetir CK em 2 semanas". O e-mail diário (/cron/lembretes) só
+-- diz quantos há — nunca o nome do paciente nem o texto do lembrete.
+-- Ambos somem com o paciente e com a conta do profissional (cascata).
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.metas_paciente (
+    id            uuid primary key default gen_random_uuid(),
+    paciente_id   uuid not null references public.pacientes (id) on delete cascade,
+    cliente_id    uuid not null references public.clientes (id) on delete cascade,
+    item          text not null,                 -- exame/medida ("LDL", "LSI quadríceps") ou meta livre
+    operador      text check (operador in ('>=', '<=', '>', '<')),
+    valor         numeric,
+    unidade       text,
+    prazo         date,
+    concluida_em  timestamptz,                   -- meta livre marcada como cumprida
+    created_at    timestamptz not null default now()
+);
+
+create index if not exists metas_paciente_idx
+    on public.metas_paciente (cliente_id, paciente_id);
+
+create table if not exists public.lembretes (
+    id                uuid primary key default gen_random_uuid(),
+    cliente_id        uuid not null references public.clientes (id) on delete cascade,
+    paciente_id       uuid references public.pacientes (id) on delete cascade,
+    texto             text not null,
+    data              date not null,
+    concluido_em      timestamptz,
+    email_enviado_em  timestamptz,
+    created_at        timestamptz not null default now()
+);
+
+create index if not exists lembretes_pendentes_idx
+    on public.lembretes (cliente_id, data) where concluido_em is null;
+
+do $$
+declare
+    tabela text;
+begin
+    foreach tabela in array array['metas_paciente', 'lembretes']
+    loop
+        execute format('alter table public.%I enable row level security', tabela);
+        if not exists (
+            select 1 from pg_policies p
+            where p.schemaname = 'public' and p.tablename = tabela and p.policyname = 'service_role_all'
+        ) then
+            execute format(
+                'create policy service_role_all on public.%I for all using (auth.role() = ''service_role'')',
+                tabela
+            );
+        end if;
+    end loop;
+end $$;
+-- ─────────────────────────────────────────────────────────────────────────────
+-- config_seguranca: impressão digital da chave do prontuário, fixada no 1º uso
+-- (core/db.estado_chave_fixada). Nunca guarda a chave, só um hash curto dela.
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.config_seguranca (
+    chave       text primary key,
+    valor       text not null,
+    created_at  timestamptz not null default now(),
+    updated_at  timestamptz not null default now()
+);
+
+alter table public.config_seguranca enable row level security;
+do $$
+begin
+    if not exists (
+        select 1 from pg_policies p
+        where p.schemaname = 'public' and p.tablename = 'config_seguranca' and p.policyname = 'service_role_all'
+    ) then
+        create policy service_role_all on public.config_seguranca for all using (auth.role() = 'service_role');
+    end if;
+end $$;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- CONTAS INSTITUCIONAIS — universidades: membros, franquia somada e uso por campus
+-- (2026-12-15-contas-institucionais.sql)
+-- ─────────────────────────────────────────────────────────────────────────────
+create table if not exists public.instituicoes (
+    id                  uuid primary key default gen_random_uuid(),
+    nome                text not null,
+    cnpj                text,
+    franquia_por_aluno  integer not null default 10 check (franquia_por_aluno >= 0),
+    preco_aluno_mes     numeric(10, 2) not null default 0 check (preco_aluno_mes >= 0),
+    preco_excedente     numeric(10, 2) not null default 0 check (preco_excedente >= 0),
+    -- true: acabou a franquia do mês, novas análises param até o mês seguinte.
+    -- false (padrão): segue analisando e o excedente é cobrado.
+    bloquear_excedente  boolean not null default false,
+    vigencia_inicio     date not null default current_date,
+    vigencia_fim        date not null,
+    ativa               boolean not null default true,
+    created_at          timestamptz not null default now(),
+    constraint instituicoes_vigencia_check check (vigencia_fim >= vigencia_inicio)
+);
+
+create table if not exists public.instituicao_membros (
+    id              uuid primary key default gen_random_uuid(),
+    instituicao_id  uuid not null references public.instituicoes (id) on delete cascade,
+    email           text not null,
+    nome            text,
+    papel           text not null default 'aluno',
+    campus          text not null default '',
+    ativo           boolean not null default true,
+    created_at      timestamptz not null default now(),
+    updated_at      timestamptz not null default now(),
+    constraint instituicao_membros_papel_check check (papel in ('aluno', 'professor', 'coordenador')),
+    constraint instituicao_membros_email_unico unique (instituicao_id, email)
+);
+
+-- Login: "este e-mail é membro ativo de alguma instituição?"
+create index if not exists instituicao_membros_email_ativo_idx
+    on public.instituicao_membros (email) where ativo;
+
+create table if not exists public.uso_institucional (
+    instituicao_id  uuid not null references public.instituicoes (id) on delete cascade,
+    mes             date not null,             -- primeiro dia do mês (horário de Brasília)
+    campus          text not null default '',
+    laudos          integer not null default 0,
+    custo_usd       numeric(14, 6) not null default 0,
+    updated_at      timestamptz not null default now(),
+    primary key (instituicao_id, mes, campus),
+    constraint uso_institucional_mes_check check (extract(day from mes) = 1)
+);
+
+-- Incremento atômico: duas análises terminando juntas não perdem contagem.
+create or replace function public.registrar_uso_institucional(
+    p_instituicao uuid, p_mes date, p_campus text, p_laudos integer, p_custo numeric
+)
+returns void
+language sql
+security invoker
+set search_path = ''
+as $$
+    insert into public.uso_institucional as u (instituicao_id, mes, campus, laudos, custo_usd)
+    values (p_instituicao, p_mes, coalesce(p_campus, ''), p_laudos, p_custo)
+    on conflict (instituicao_id, mes, campus)
+    do update set laudos = u.laudos + excluded.laudos,
+                  custo_usd = u.custo_usd + excluded.custo_usd,
+                  updated_at = now();
+$$;
+
+revoke all on function public.registrar_uso_institucional(uuid, date, text, integer, numeric)
+    from public, anon, authenticated;
+
+-- RLS: mesma convenção de 2026-10-13-rls-tabelas.sql.
+do $$
+declare
+    tabela text;
+begin
+    foreach tabela in array array['instituicoes', 'instituicao_membros', 'uso_institucional']
+    loop
+        execute format('alter table public.%I enable row level security', tabela);
+        if not exists (
+            select 1 from pg_policies
+            where schemaname = 'public' and tablename = tabela and policyname = 'service_role_all'
+        ) then
+            execute format(
+                'create policy service_role_all on public.%I for all using (auth.role() = ''service_role'')',
+                tabela
+            );
+        end if;
+    end loop;
+end $$;
+
+-- Convites por e-mail (2026-12-16-convites-institucionais.sql)
+alter table public.instituicao_membros
+    add column if not exists convite_enviado_em timestamptz;
+create index if not exists instituicao_membros_convite_pendente_idx
+    on public.instituicao_membros (created_at)
+    where ativo and convite_enviado_em is null;

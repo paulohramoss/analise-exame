@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from flask import Blueprint, flash, g, jsonify, redirect, render_template, request, url_for
 
-from core import analyzer, cost_tracking, db, jobs, privacy
+from core import analyzer, cost_tracking, db, idioma, institucional, jobs, privacy, raciocinio
 from core.build_info import get_build_version
 from core.email_validation import validar_email_cadastro
 from web import config, costs, marketing, posthog, presentation, professional, prontuario, security, uploads
@@ -31,16 +31,18 @@ BUILD_VERSION = get_build_version()
 
 # ── Fluxo comum ───────────────────────────────────────────────────────────────
 
+
 @dataclass
 class _AnalysisInput:
     """Uploads já lidos para memória (arquivos temporários removidos)."""
+
     images: list[tuple[bytes, str]]
     image_meta: list[dict]
     exam_filename: str
     user_description: str
     analysis_description: str  # descrição + contexto extraído do DICOM
     display_images: list[dict] = field(default_factory=list)
-    exam_category: str = "imagem"  # imagem | dinamometria | laboratorial | folicular
+    exam_category: str = "imagem"  # imagem | dinamometria | laboratorial
 
     @classmethod
     def from_uploads(cls, upload_items: list[dict], user_description: str) -> "_AnalysisInput":
@@ -56,36 +58,47 @@ class _AnalysisInput:
             exam_filename=upload_items[0].get("original_name") or "exame.jpg",
             user_description=user_description,
             analysis_description=uploads.description_with_dicom_context(user_description, upload_items),
-            display_images=[
-                {"b64": item["display_b64"], "mime": item["display_mime"], "source": item["source"]}
-                for item in upload_items
-            ],
+            display_images=[{"b64": item["display_b64"], "mime": item["display_mime"], "source": item["source"]} for item in upload_items],
         )
         uploads.cleanup_upload_files(upload_items)  # os bytes já estão em memória
         # Tipo do exame: o escolhido no formulário/API, ou detectado pelo nome do
         # arquivo, pela descrição e pelo texto do PDF ("auto", o padrão).
         requested = (request.form.get("exam_category") or "auto").strip().lower()
-        prepared.exam_category = (
-            requested if requested in analyzer.EXAM_CATEGORIES
-            else analyzer.detect_exam_category(prepared.exam_filename, prepared.analysis_description)
-        )
+        prepared.exam_category = requested if requested in analyzer.EXAM_CATEGORIES else analyzer.detect_exam_category(prepared.exam_filename, prepared.analysis_description)
+        prepared.laudo_idioma = idioma.normalizar(request.form.get("laudo_idioma"))
         if prepared.exam_category != "imagem":
             # Relatório com números: a leitura dos valores recebe o texto inteiro do PDF.
-            prepared.analysis_description = uploads.description_with_dicom_context(
-                user_description, upload_items, full_text=True
-            )
+            prepared.analysis_description = uploads.description_with_dicom_context(user_description, upload_items, full_text=True)
         return prepared
 
     def persist_fields(self, **extra) -> dict:
         """Campos de db.salvar_analise comuns às três rotas."""
         return {
             "descricao_usuario": self.user_description,
-            "modalidade": _CATEGORY_MODALITY.get(self.exam_category)
-            or presentation.detect_modalidade(self.analysis_description),
+            "modalidade": _CATEGORY_MODALITY.get(self.exam_category) or presentation.detect_modalidade(self.analysis_description),
             "ip_address": security.get_ip(),
             "user_agent": request.headers.get("User-Agent"),
             **extra,
         }
+
+
+def _read_evaluation() -> tuple[str, tuple[bytes, str] | None, str | None]:
+    """Avaliação do profissional no envio: (texto, áudio, erro para o usuário).
+
+    O áudio fica só em memória até a transcrição; não é gravado em disco nem no banco.
+    """
+    texto = (request.form.get("clinical_evaluation") or "").strip()
+    arquivo = request.files.get("evaluation_audio")
+    if not arquivo or not arquivo.filename:
+        return texto, None, None
+    mime = raciocinio.mime_do_audio(arquivo.mimetype, arquivo.filename)
+    if not mime:
+        return texto, None, "Formato de áudio não aceito. Grave pelo botão da página ou envie WAV, MP3, M4A, OGG ou OPUS."
+    data = arquivo.read(raciocinio.AUDIO_MAX_BYTES + 1)
+    if len(data) > raciocinio.AUDIO_MAX_BYTES:
+        mb = raciocinio.AUDIO_MAX_BYTES // (1024 * 1024)
+        return texto, None, f"O áudio da avaliação passou de {mb} MB. Grave até uns 4 minutos ou resuma em texto."
+    return texto, ((data, mime) if data else None), None
 
 
 _CATEGORY_MODALITY = {"dinamometria": "Dinamometria", "laboratorial": "Laboratorial", "folicular": "US"}
@@ -98,10 +111,7 @@ def _save_uploads(files, limit: int | None = None) -> list[dict]:
         kept, dropped = items[:limit], items[limit:]
         # O PDF original é compartilhado pelas páginas: só sai se nenhuma página dele ficou.
         kept_originals = {str(item["original_path"]) for item in kept}
-        uploads.cleanup_upload_files([
-            {**item, "original_path": None if str(item["original_path"]) in kept_originals else item["original_path"]}
-            for item in dropped
-        ])
+        uploads.cleanup_upload_files([{**item, "original_path": None if str(item["original_path"]) in kept_originals else item["original_path"]} for item in dropped])
         items = kept
     return items
 
@@ -150,6 +160,10 @@ def _enqueue(mode: str, prepared: _AnalysisInput, persist: dict, display_extra: 
         persist=persist,
         display_extra=display_extra,
         exam_category=prepared.exam_category,
+        laudo_idioma=prepared.laudo_idioma,
+        avaliacao_texto=prepared.avaliacao_texto,
+        avaliacao_audio=prepared.avaliacao_audio,
+        instituicao=costs.institution_context(mode),
     )
 
 
@@ -168,11 +182,19 @@ def _run_now(mode: str, prepared: _AnalysisInput, api_key: str, persist: dict) -
         ai_trace_id=g.get("trace_id"),
         on_late_usage=cost_tracking.late_usage_recorder(costs.cost_budget_scopes(mode)),
         exam_category=prepared.exam_category,
+        laudo_idioma=prepared.laudo_idioma,
+        avaliacao_texto=prepared.avaliacao_texto,
+        avaliacao_audio=prepared.avaliacao_audio,
     )
-    costs.record_analysis_cost(mode, result)
+    cost_usd = costs.record_analysis_cost(mode, result)
+    institucional.registrar_uso(costs.institution_context(mode), cost_usd)
     result["analise_id"] = db.salvar_analise_com_imagens(
-        result, mode, prepared.images, prepared.image_meta,
-        tempo_ms=int((time.time() - t0) * 1000), **persist,
+        result,
+        mode,
+        prepared.images,
+        prepared.image_meta,
+        tempo_ms=int((time.time() - t0) * 1000),
+        **persist,
     )
     g.analise_id = result["analise_id"]
     result["save_failed"] = posthog.analysis_not_saved(result["analise_id"], mode, persist.get("cliente_id"))
@@ -180,6 +202,7 @@ def _run_now(mode: str, prepared: _AnalysisInput, api_key: str, persist: dict) -
 
 
 # ── Health check e página inicial ─────────────────────────────────────────────
+
 
 @bp.route("/health")
 def health():
@@ -220,13 +243,15 @@ def _patient_options(cliente_id: str | None) -> list[dict]:
         return []
     options = []
     for paciente in db.listar_pacientes(cliente_id):
-        options.append({
-            "id": paciente["id"],
-            "nome": paciente["nome"],
-            "cpf_mascarado": paciente["cpf_mascarado"],
-            "idade": prontuario.idade(paciente.get("data_nascimento")),
-            "sexo": paciente.get("sexo") if paciente.get("sexo") in {"Masculino", "Feminino"} else "",
-        })
+        options.append(
+            {
+                "id": paciente["id"],
+                "nome": paciente["nome"],
+                "cpf_mascarado": paciente["cpf_mascarado"],
+                "idade": prontuario.idade(paciente.get("data_nascimento")),
+                "sexo": paciente.get("sexo") if paciente.get("sexo") in {"Masculino", "Feminino"} else "",
+            }
+        )
     return options
 
 
@@ -262,6 +287,7 @@ def index():
 
 # ── Premium ───────────────────────────────────────────────────────────────────
 
+
 @bp.route("/analyze", methods=["POST"])
 @security.premium_required
 def analyze():
@@ -292,10 +318,15 @@ def analyze():
         return _back(presentation.gemini_key_missing_message())
     if costs.blocked_by_cost_budget("premium"):
         return _back("Limite de gasto diário atingido. Tente novamente mais tarde ou contate o suporte.")
+    if institucional.franquia_esgotada(g.get("instituicao")):
+        return _back("A franquia de laudos da sua instituição neste mês acabou. Fale com a coordenação do curso; o acesso volta no dia 1º.")
 
-    files = uploads.files_from_request()[:uploads.max_images_for_request()]
+    files = uploads.files_from_request()[: uploads.max_images_for_request()]
     if not files:
         return _back("Nenhuma imagem enviada.")
+    avaliacao_texto, avaliacao_audio, avaliacao_erro = _read_evaluation()
+    if avaliacao_erro:
+        return _back(avaliacao_erro)
     upload_items = _save_uploads(files, uploads.max_images_for_request())
     if not upload_items:
         return _back(f"Não foi possível ler o arquivo. Use: {', '.join(sorted(uploads.ALLOWED_EXTENSIONS))} (PDF protegido por senha não é aceito).")
@@ -307,16 +338,24 @@ def analyze():
         return _back("Paciente não encontrado no seu cadastro.")
 
     prepared = _AnalysisInput.from_uploads(upload_items, request.form.get("description", "").strip())
+    prepared.avaliacao_texto, prepared.avaliacao_audio = avaliacao_texto, avaliacao_audio
     persist = prepared.persist_fields(
-        cliente_id=g.get("cliente_id"), responsavel=responsible_info, paciente_id=paciente_id,
+        cliente_id=g.get("cliente_id"),
+        responsavel=responsible_info,
+        paciente_id=paciente_id,
     )
 
-    job_id = _enqueue("premium", prepared, persist, display_extra={
-        "images_data": prepared.display_images,
-        "user_description_display": prepared.user_description,
-        "responsible": responsible_info,
-        "paciente_id": paciente_id,
-    })
+    job_id = _enqueue(
+        "premium",
+        prepared,
+        persist,
+        display_extra={
+            "images_data": prepared.display_images,
+            "user_description_display": prepared.user_description,
+            "responsible": responsible_info,
+            "paciente_id": paciente_id,
+        },
+    )
     if posthog.posthog_client is not None:
         posthog.posthog_client.capture(
             "premium_analysis_submitted",
@@ -357,7 +396,7 @@ def analyze_processando(job_id: str):
 
 @bp.route("/analyze/status/<job_id>")
 @security.premium_required
-@rate_limit("STATUS_POLL_RATE_LIMIT", "60 per minute")
+@rate_limit("STATUS_POLL_RATE_LIMIT", "60 per minute", key_func=security.rate_limit_key_sessao)
 def analyze_status(job_id: str):
     """Consulta o status de uma análise premium enfileirada (usado pela página de espera)."""
     status = jobs.get_job_status(job_id)
@@ -393,6 +432,7 @@ def analyze_resultado(job_id: str):
 
 # ── Trial (gratuito) ──────────────────────────────────────────────────────────
 
+
 @bp.route("/trial")
 def trial():
     """Página de teste gratuito, embutida via iframe na landing page (WordPress)."""
@@ -419,11 +459,13 @@ def trial_analyze():
     trial_limit = costs.trial_limit_per_ip()
     trial_scope = costs.trial_quota_scope()
     if trial_limit and cost_tracking.get_daily_counter(trial_scope) >= trial_limit:
-        return jsonify({
-            "error": "Você já usou todas as análises gratuitas de hoje. Contrate um plano para continuar.",
-            "trial_exhausted": True,
-            "trial_remaining": 0,
-        }), 429
+        return jsonify(
+            {
+                "error": "Você já usou todas as análises gratuitas de hoje. Contrate um plano para continuar.",
+                "trial_exhausted": True,
+                "trial_remaining": 0,
+            }
+        ), 429
 
     file = request.files.get("exam_image")
     if file is None:
@@ -454,12 +496,14 @@ def trial_analyze():
             properties={"processing_mode": "async" if job_id else "sync"},
         )
     if job_id:
-        return jsonify({
-            "status": "queued",
-            "job_id": job_id,
-            "status_url": url_for("analysis.trial_analyze_status", job_id=job_id),
-            "trial_remaining": trial_remaining,
-        }), 202
+        return jsonify(
+            {
+                "status": "queued",
+                "job_id": job_id,
+                "status_url": url_for("analysis.trial_analyze_status", job_id=job_id),
+                "trial_remaining": trial_remaining,
+            }
+        ), 202
 
     try:
         result = _run_now("trial", prepared, api_key, persist)
@@ -468,12 +512,14 @@ def trial_analyze():
         message, status_code = presentation.ai_error_response(e)
         return jsonify({"error": message}), status_code
 
-    return jsonify({
-        **presentation.result_view(result),
-        "image_b64": display["b64"],
-        "image_mime": display["mime"],
-        "trial_remaining": trial_remaining,
-    }), 200
+    return jsonify(
+        {
+            **presentation.result_view(result),
+            "image_b64": display["b64"],
+            "image_mime": display["mime"],
+            "trial_remaining": trial_remaining,
+        }
+    ), 200
 
 
 @bp.route("/trial/analyze/status/<job_id>")
@@ -483,12 +529,14 @@ def trial_analyze_status(job_id: str):
     status = jobs.get_job_status(job_id)
     if status["status"] == "finished":
         result = status["result"]
-        return jsonify({
-            "status": "finished",
-            **presentation.result_view(result),
-            "image_b64": result.get("image_b64", ""),
-            "image_mime": result.get("image_mime", ""),
-        }), 200
+        return jsonify(
+            {
+                "status": "finished",
+                **presentation.result_view(result),
+                "image_b64": result.get("image_b64", ""),
+                "image_mime": result.get("image_mime", ""),
+            }
+        ), 200
     if status["status"] == "not_found":
         return jsonify({"status": "not_found", "error": "Job não encontrado."}), 404
     return jsonify(_public_status(status)), 200
@@ -554,24 +602,30 @@ def api_analyze():
     files = uploads.files_from_request()
     if not files:
         return jsonify({"error": "Nenhuma imagem enviada"}), 400
-    files = [f for f in files if uploads.allowed_file(f.filename)][:uploads.max_images_for_request()]
+    files = [f for f in files if uploads.allowed_file(f.filename)][: uploads.max_images_for_request()]
     if not files:
         return jsonify({"error": "Formato de arquivo não suportado"}), 400
+    avaliacao_texto, avaliacao_audio, avaliacao_erro = _read_evaluation()
+    if avaliacao_erro:
+        return jsonify({"error": avaliacao_erro}), 400
     upload_items = _save_uploads(files, uploads.max_images_for_request())
     if not upload_items:
         return jsonify({"error": "Nenhum arquivo válido pôde ser processado"}), 400
 
     prepared = _AnalysisInput.from_uploads(upload_items, request.form.get("description", ""))
+    prepared.avaliacao_texto, prepared.avaliacao_audio = avaliacao_texto, avaliacao_audio
     persist = prepared.persist_fields()
 
     job_id = _enqueue("api", prepared, persist)
     if job_id:
-        return jsonify({
-            "success": True,
-            "status": "queued",
-            "job_id": job_id,
-            "status_url": url_for("analysis.api_analyze_status", job_id=job_id),
-        }), 202
+        return jsonify(
+            {
+                "success": True,
+                "status": "queued",
+                "job_id": job_id,
+                "status_url": url_for("analysis.api_analyze_status", job_id=job_id),
+            }
+        ), 202
 
     try:
         result = _run_now("api", prepared, api_key, persist)
@@ -581,7 +635,16 @@ def api_analyze():
         return jsonify({"error": message, "success": False}), status_code
 
     result["consensus"] = presentation.build_consensus_info(result.get("model_used", ""), result.get("analysis", ""))
-    return jsonify(result), 200
+    return jsonify(_api_language_fields(result)), 200
+
+
+def _api_language_fields(result: dict) -> dict:
+    """Idioma do laudo na resposta da API, com nomes estáveis (ver README)."""
+    return {
+        **result,
+        "laudo_idioma": idioma.normalizar(result.get("idioma")),
+        "translation_failed": bool(result.get("traducao_falhou")),
+    }
 
 
 @bp.route("/api/analyze/status/<job_id>")
@@ -596,7 +659,7 @@ def api_analyze_status(job_id: str):
     if status["status"] == "finished":
         result = dict(status["result"])
         result["consensus"] = presentation.build_consensus_info(result.get("model_used", ""), result.get("analysis", ""))
-        return jsonify({"status": "finished", **result}), 200
+        return jsonify({"status": "finished", **_api_language_fields(result)}), 200
     if status["status"] == "not_found":
         return jsonify({"status": "not_found", "error": "Job não encontrado."}), 404
     return jsonify(_public_status(status)), 200

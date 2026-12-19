@@ -12,10 +12,12 @@ import hashlib
 import importlib
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from functools import lru_cache
 
 from core import patient_crypto
+from core.asaas import CONFIRMED_STATUSES
 from core.ttl_cache import TTLCache
 from collections import Counter
 
@@ -254,7 +256,7 @@ def buscar_pagamento_confirmado_por_email(
             db.table("pagamentos")
             .select("asaas_payment_id, external_reference, created_at, payload_asaas")
             .in_("external_reference", referencias)
-            .in_("status", ["CONFIRMED", "RECEIVED"])
+            .in_("status", sorted(CONFIRMED_STATUSES))
             .order("created_at", desc=True)
             .limit(1)
             .execute()
@@ -281,6 +283,30 @@ def _inicio_do_plano(row: dict) -> str | None:
             if payment.get(campo):
                 return str(payment[campo])
     return row.get("created_at")
+
+
+def buscar_validade_premium(email: str) -> tuple[bool, str | None] | None:
+    """(premium, premium_expira_iso) do cliente — a validade oficial do plano.
+
+    clientes.premium_expira é mantida pelo trigger trg_premium_ao_confirmar
+    (supabase_migrations/2026-11-17-premium-fonte-unica.sql): soma a duração do
+    plano a cada pagamento confirmado e desconta no reembolso/chargeback.
+
+    None = não foi possível consultar (sem banco, erro, cliente inexistente);
+    quem chama decide o fallback.
+    """
+    db = _get_client()
+    if not db or not email:
+        return None
+    try:
+        res = db.table("clientes").select("premium, premium_expira").eq("email", email).limit(1).execute()
+    except Exception:
+        logger.exception("Erro em buscar_validade_premium")
+        return None
+    if not res.data:
+        return None
+    row = res.data[0]
+    return bool(row.get("premium")), row.get("premium_expira")
 
 
 def buscar_pagamento_id(asaas_payment_id: str) -> str | None:
@@ -359,10 +385,12 @@ def salvar_analise(
     paciente_id: str | None = None,
     marcacoes: list[dict] | None = None,
     dados_estruturados: dict | None = None,
+    idioma: str | None = None,
 ) -> str | None:
     """Persiste resultado de análise da IA. Retorna UUID da análise ou None.
 
     paciente_id já deve ter sido conferido como do mesmo cliente_id (rota).
+    idioma: "en" para laudo traduzido; português é o padrão da coluna e não é enviado.
     """
     db = _get_client()
     if not db:
@@ -389,6 +417,8 @@ def salvar_analise(
             data["marcacoes"] = marcacoes
         if dados_estruturados:
             data["dados_estruturados"] = dados_estruturados
+        if idioma == "en":
+            data["idioma"] = "en"
         if responsavel:
             data.update({
                 "responsavel_nome": responsavel.get("name") or None,
@@ -396,7 +426,16 @@ def salvar_analise(
                 "responsavel_registro": responsavel.get("register") or None,
                 "responsavel_instituicao": responsavel.get("organization") or None,
             })
-        res = db.table("analises").insert(data).execute()
+        try:
+            res = db.table("analises").insert(data).execute()
+        except Exception as exc:
+            # Migration 2026-11-25-idioma-laudo.sql ainda não aplicada: o laudo
+            # em inglês é gravado sem o campo, em vez de se perder.
+            if "idioma" not in data or "idioma" not in str(exc):
+                raise
+            logger.warning("Coluna analises.idioma ausente; laudo gravado sem o idioma.")
+            data.pop("idioma")
+            res = db.table("analises").insert(data).execute()
         return res.data[0]["id"] if res.data else None
     except Exception:
         logger.exception("Erro em salvar_analise")
@@ -460,6 +499,41 @@ def buscar_analise(
         return None
 
 
+def buscar_idioma_analise(analise_id: str) -> str:
+    """Idioma do laudo ('pt-BR' ou 'en'). Consulta à parte: sem a migration
+    2026-11-25-idioma-laudo.sql (ou em qualquer erro) o laudo abre em português.
+    O acesso ao laudo já deve ter sido conferido pela rota."""
+    db = _get_client()
+    if not db or not analise_id:
+        return "pt-BR"
+    try:
+        res = db.table("analises").select("idioma").eq("id", analise_id).limit(1).execute()
+        valor = (res.data[0] or {}).get("idioma") if res.data else None
+    except Exception:
+        logger.debug("Idioma do laudo indisponível (migration pendente?)", exc_info=True)
+        return "pt-BR"
+    return "en" if valor == "en" else "pt-BR"
+
+
+def buscar_laudos_por_texto(cliente_id: str | None, termo: str, limit: int = 30) -> list[dict]:
+    """Laudos do profissional cujo texto contém o termo (achado, exame, região)."""
+    db = _get_client()
+    termo = (termo or "").strip()
+    if not db or not cliente_id or len(termo) < 3:
+        return []
+    padrao = "%" + termo.replace("%", "").replace("_", " ") + "%"
+    try:
+        res = (
+            db.table("analises").select("id, created_at, tipo_exame, paciente_id, analise_completa")
+            .eq("cliente_id", cliente_id).ilike("analise_completa", padrao)
+            .order("created_at", desc=True).limit(limit).execute()
+        )
+        return res.data or []
+    except Exception:
+        logger.exception("Erro em buscar_laudos_por_texto")
+        return []
+
+
 # ── Relatório para o paciente e marca da clínica ──────────────────────────────
 # Consultas próprias (e não colunas a mais em buscar_analise): se a migration
 # 2026-10-27-relatorio-paciente.sql ainda não rodou, só o relatório fica
@@ -495,6 +569,69 @@ def salvar_relatorio_paciente(analise_id: str, cliente_id: str, texto: str) -> b
     except Exception:
         logger.exception("Erro em salvar_relatorio_paciente")
         return False
+
+
+# ── Edição do laudo pelo profissional (core/laudo_edicao) ─────────────────────
+# Consultas próprias, como o relatório: sem a migration 2026-11-23, o laudo
+# continua abrindo e só a edição fica indisponível.
+
+def buscar_edicao_laudo(analise_id: str, cliente_id: str | None, include_all: bool = False) -> dict | None:
+    """{analise_ia, editado_em, edicao_resumo} do laudo, ou None (sem edição / sem coluna)."""
+    db = _get_client()
+    if not db or not analise_id or (not cliente_id and not include_all):
+        return None
+    try:
+        query = db.table("analises").select("analise_ia, editado_em, edicao_resumo").eq("id", analise_id)
+        if cliente_id and not include_all:
+            query = query.eq("cliente_id", cliente_id)
+        res = query.limit(1).execute()
+        row = res.data[0] if res.data else None
+        return row if row and row.get("editado_em") else None
+    except Exception:
+        logger.exception("Erro em buscar_edicao_laudo")
+        return None
+
+
+def salvar_edicao_laudo(analise_id: str, cliente_id: str, texto: str, texto_ia: str, resumo: dict) -> bool:
+    """Grava a versão do profissional; a da IA só é escrita se ainda não existe."""
+    db = _get_client()
+    if not db or not analise_id or not cliente_id:
+        return False
+    try:
+        atual = (
+            db.table("analises").select("analise_ia")
+            .eq("id", analise_id).eq("cliente_id", cliente_id).limit(1).execute()
+        )
+        if not atual.data:
+            return False
+        update = {
+            "analise_completa": texto,
+            "editado_em": datetime.now(timezone.utc).isoformat(),
+            "edicao_resumo": resumo,
+        }
+        if not atual.data[0].get("analise_ia"):
+            update["analise_ia"] = texto_ia
+        res = db.table("analises").update(update).eq("id", analise_id).eq("cliente_id", cliente_id).execute()
+        return bool(res.data)
+    except Exception:
+        logger.exception("Erro em salvar_edicao_laudo")
+        return False
+
+
+def listar_resumos_edicao(cliente_id: str | None, include_all: bool = False, limit: int = 500) -> list[dict]:
+    """Resumos das edições (sem texto clínico) para as métricas do painel."""
+    db = _get_client()
+    if not db or (not cliente_id and not include_all):
+        return []
+    try:
+        query = db.table("analises").select("edicao_resumo").not_.is_("editado_em", "null")
+        if cliente_id and not include_all:
+            query = query.eq("cliente_id", cliente_id)
+        res = query.order("editado_em", desc=True).limit(limit).execute()
+        return [row.get("edicao_resumo") for row in res.data or [] if row.get("edicao_resumo")]
+    except Exception:
+        logger.exception("Erro em listar_resumos_edicao")
+        return []
 
 
 def buscar_marca_clinica(cliente_id: str) -> dict:
@@ -641,6 +778,11 @@ def salvar_analise_com_imagens(
     salvar_analise (descricao_usuario, modalidade, ip_address, user_agent,
     cliente_id, responsavel, sessao_id). Retorna o UUID da análise ou None.
     """
+    if result.get("avaliacao"):
+        # A avaliação do profissional (escrita ou transcrita do áudio) fica no histórico do laudo.
+        descricao = persist.get("descricao_usuario") or ""
+        bloco = f"Avaliação do profissional: {result['avaliacao']}"
+        persist = {**persist, "descricao_usuario": f"{descricao} | {bloco}" if descricao else bloco}
     analise_id = salvar_analise(
         tipo_exame=result["exam_type"],
         analise_completa=result["analysis"],
@@ -651,10 +793,15 @@ def salvar_analise_com_imagens(
         tempo_ms=tempo_ms,
         marcacoes=result.get("annotations") or None,
         dados_estruturados=result.get("structured") or None,
+        idioma=result.get("idioma"),
         **persist,
     )
     if not analise_id:
         return None
+    # Raciocínio clínico (core/raciocinio.py): o texto ao paciente já deixa
+    # pronto o "Relatório para o paciente" deste laudo.
+    if result.get("texto_paciente") and persist.get("cliente_id"):
+        salvar_relatorio_paciente(analise_id, persist["cliente_id"], result["texto_paciente"])
     for ordem, (raw_bytes, mime) in enumerate(images, 1):
         meta = image_meta[ordem - 1] if ordem - 1 < len(image_meta) else {}
         salvar_imagem_exame(
@@ -943,6 +1090,82 @@ PACIENTE_DUPLICADO = "duplicado"
 PACIENTE_INDISPONIVEL = "indisponivel"
 
 
+# ── Chave do prontuário fixada no banco ───────────────────────────────────────
+# Na primeira gravação, a impressão digital da chave em uso vai para
+# config_seguranca. Depois disso, uma chave diferente (colada errada na Vercel)
+# bloqueia a gravação de pacientes em vez de misturar cifras: metade do
+# prontuário ficaria ilegível. Uma troca legítima (chave antiga ainda em
+# PRONTUARIO_ENCRYPTION_KEYS_ANTIGAS) atualiza a impressão digital sozinha.
+
+_PIN_KEY = "prontuario_fingerprint"
+_pin_cache: dict = {}
+_PIN_CACHE_SECONDS = 300
+
+
+def _pin_enabled() -> bool:
+    return os.environ.get("PRONTUARIO_PIN_ENABLED", "1").strip().lower() not in {"0", "false", "no"}
+
+
+def _dados_existentes_abrem(db) -> bool:
+    """Antes de fixar a 1ª impressão digital: os pacientes já gravados abrem com a chave atual?"""
+    rows = db.table("pacientes").select("nome_cifrado").limit(3).execute().data or []
+    return all(patient_crypto.decrypt(r.get("nome_cifrado")) for r in rows if r.get("nome_cifrado"))
+
+
+def estado_chave_fixada() -> dict:
+    """{'estado': 'ok'|'fixada_agora'|'atualizada'|'divergente'|'dados_ilegiveis'|'indisponivel', 'fixada': fp}."""
+    db = _get_client()
+    atual = patient_crypto.fingerprint()
+    if not db or not atual:
+        return {"estado": "indisponivel", "fixada": ""}
+    try:
+        rows = db.table("config_seguranca").select("valor").eq("chave", _PIN_KEY).limit(1).execute().data or []
+        fixada = (rows[0].get("valor") or "").strip().lower() if rows else ""
+        agora = datetime.now(timezone.utc).isoformat()
+        if not fixada:
+            if not _dados_existentes_abrem(db):
+                logger.error("Chave do prontuário não abre os pacientes já gravados: não será fixada.")
+                return {"estado": "dados_ilegiveis", "fixada": ""}
+            db.table("config_seguranca").upsert(
+                {"chave": _PIN_KEY, "valor": atual, "updated_at": agora}, on_conflict="chave"
+            ).execute()
+            logger.info("Impressão digital da chave do prontuário fixada no banco (%s).", atual)
+            return {"estado": "fixada_agora", "fixada": atual}
+        if fixada == atual:
+            return {"estado": "ok", "fixada": fixada}
+        if fixada in {patient_crypto.fingerprint(k) for k in patient_crypto._old_keys()}:
+            # Rotação: a chave fixada continua configurada como antiga, nada fica ilegível.
+            db.table("config_seguranca").update({"valor": atual, "updated_at": agora}).eq("chave", _PIN_KEY).execute()
+            logger.warning("Chave do prontuário trocada com a antiga em rotação: impressão digital atualizada.")
+            return {"estado": "atualizada", "fixada": atual}
+        logger.error(
+            "PRONTUARIO_ENCRYPTION_KEY (%s) diferente da fixada no banco (%s): gravação de pacientes bloqueada.",
+            atual, fixada,
+        )
+        return {"estado": "divergente", "fixada": fixada}
+    except Exception:
+        # Sem a tabela (migration pendente) ou banco fora: não trava o app por isso.
+        logger.warning("config_seguranca indisponível: chave do prontuário não conferida.", exc_info=True)
+        return {"estado": "indisponivel", "fixada": ""}
+
+
+def _chave_confere() -> bool:
+    if not _pin_enabled():
+        return True
+    atual = patient_crypto.fingerprint()
+    cached = _pin_cache.get(atual)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+    ok = estado_chave_fixada()["estado"] in {"ok", "fixada_agora", "atualizada", "indisponivel"}
+    _pin_cache.clear()
+    _pin_cache[atual] = (time.monotonic() + _PIN_CACHE_SECONDS, ok)
+    return ok
+
+
+def _prontuario_gravavel() -> bool:
+    return patient_crypto.is_configured() and _chave_confere()
+
+
 def _paciente_from_row(row: dict) -> dict:
     """Linha do banco → paciente com nome/CPF em claro (as colunas cifradas saem)."""
     cpf = patient_crypto.decrypt(row.get("cpf_cifrado"))
@@ -955,8 +1178,11 @@ def _paciente_from_row(row: dict) -> dict:
     return paciente
 
 
-def _cpf_ja_cadastrado(db, cliente_id: str, cpf_hash: str, exceto_id: str | None = None) -> bool:
-    query = db.table("pacientes").select("id").eq("cliente_id", cliente_id).eq("cpf_hash", cpf_hash)
+def _cpf_ja_cadastrado(db, cliente_id: str, cpf: str, exceto_id: str | None = None) -> bool:
+    """Duplicado com a chave atual ou com uma antiga (linhas ainda não recifradas na rotação)."""
+    hashes = patient_crypto.cpf_hash_candidates(cpf)
+    query = db.table("pacientes").select("id").eq("cliente_id", cliente_id)
+    query = query.eq("cpf_hash", hashes[0]) if len(hashes) == 1 else query.in_("cpf_hash", hashes)
     if exceto_id:
         query = query.neq("id", exceto_id)
     return bool(query.limit(1).execute().data)
@@ -972,11 +1198,11 @@ def criar_paciente(
 ) -> tuple[str | None, str | None]:
     """Cadastra o paciente. Retorna (id, None) ou (None, PACIENTE_DUPLICADO | PACIENTE_INDISPONIVEL)."""
     db = _get_client()
-    if not db or not cliente_id or not patient_crypto.is_configured():
+    if not db or not cliente_id or not _prontuario_gravavel():
         return None, PACIENTE_INDISPONIVEL
     try:
         cpf_hash = patient_crypto.cpf_hash(cpf)
-        if _cpf_ja_cadastrado(db, cliente_id, cpf_hash):
+        if _cpf_ja_cadastrado(db, cliente_id, cpf):
             return None, PACIENTE_DUPLICADO
         res = db.table("pacientes").insert({
             "cliente_id": cliente_id,
@@ -1006,11 +1232,11 @@ def atualizar_paciente(
 ) -> str | None:
     """Atualiza o cadastro. Retorna None se deu certo, ou o código do erro."""
     db = _get_client()
-    if not db or not cliente_id or not patient_crypto.is_configured():
+    if not db or not cliente_id or not _prontuario_gravavel():
         return PACIENTE_INDISPONIVEL
     try:
         cpf_hash = patient_crypto.cpf_hash(cpf)
-        if _cpf_ja_cadastrado(db, cliente_id, cpf_hash, exceto_id=paciente_id):
+        if _cpf_ja_cadastrado(db, cliente_id, cpf, exceto_id=paciente_id):
             return PACIENTE_DUPLICADO
         res = (
             db.table("pacientes").update({
@@ -1232,6 +1458,196 @@ def listar_evolucoes(paciente_id: str, cliente_id: str) -> list[dict]:
         return []
 
 
+# ── Metas e lembretes (core/acompanhamento) ──────────────────────────────────
+# Tabelas da migration 2026-11-23: sem ela, as listas vêm vazias e o resto do
+# prontuário segue funcionando.
+
+_META_COLUMNS = "id, paciente_id, item, operador, valor, unidade, prazo, concluida_em, created_at"
+_LEMBRETE_COLUMNS = "id, paciente_id, texto, data, concluido_em, created_at"
+
+
+def listar_metas(cliente_id: str | None, paciente_id: str | None = None) -> list[dict]:
+    """Metas do profissional (de um paciente, ou de todos para a tela "Hoje")."""
+    db = _get_client()
+    if not db or not cliente_id:
+        return []
+    try:
+        query = db.table("metas_paciente").select(_META_COLUMNS).eq("cliente_id", cliente_id)
+        if paciente_id:
+            query = query.eq("paciente_id", paciente_id)
+        return query.order("created_at").limit(1000).execute().data or []
+    except Exception:
+        logger.warning("metas_paciente indisponível (migration 2026-11-23 aplicada?)", exc_info=True)
+        return []
+
+
+def salvar_meta(paciente_id: str, cliente_id: str, campos: dict) -> str | None:
+    db = _get_client()
+    if not db or not paciente_id or not cliente_id:
+        return None
+    try:
+        res = db.table("metas_paciente").insert({
+            "paciente_id": paciente_id, "cliente_id": cliente_id,
+            "item": campos["item"], "operador": campos.get("operador"), "valor": campos.get("valor"),
+            "unidade": campos.get("unidade") or None, "prazo": campos.get("prazo") or None,
+        }).execute()
+        return res.data[0]["id"] if res.data else None
+    except Exception:
+        logger.exception("Erro em salvar_meta")
+        return None
+
+
+def atualizar_meta(meta_id: str, paciente_id: str, cliente_id: str, campos: dict) -> bool:
+    """Só concluida_em (meta livre cumprida/reaberta)."""
+    db = _get_client()
+    if not db or not meta_id or not cliente_id:
+        return False
+    try:
+        permitidos = {k: v for k, v in campos.items() if k in {"concluida_em"}}
+        res = (
+            db.table("metas_paciente").update(permitidos)
+            .eq("id", meta_id).eq("paciente_id", paciente_id).eq("cliente_id", cliente_id).execute()
+        )
+        return bool(res.data)
+    except Exception:
+        logger.exception("Erro em atualizar_meta")
+        return False
+
+
+def excluir_meta(meta_id: str, paciente_id: str, cliente_id: str) -> bool:
+    db = _get_client()
+    if not db or not meta_id or not cliente_id:
+        return False
+    try:
+        res = (
+            db.table("metas_paciente").delete()
+            .eq("id", meta_id).eq("paciente_id", paciente_id).eq("cliente_id", cliente_id).execute()
+        )
+        return bool(res.data)
+    except Exception:
+        logger.exception("Erro em excluir_meta")
+        return False
+
+
+def listar_dados_estruturados_pacientes(cliente_id: str | None, paciente_id: str | None = None,
+                                        limit: int = 400) -> list[dict]:
+    """Laboratoriais e dinamometrias ligados a pacientes: [{id, paciente_id, created_at, tipo_exame, dados}]."""
+    db = _get_client()
+    if not db or not cliente_id:
+        return []
+    try:
+        query = (
+            db.table("analises").select("id, paciente_id, created_at, tipo_exame, dados_estruturados")
+            .eq("cliente_id", cliente_id).in_("tipo_exame", ["laboratorial", "dinamometria"])
+        )
+        query = query.eq("paciente_id", paciente_id) if paciente_id else query.not_.is_("paciente_id", "null")
+        rows = query.order("created_at", desc=True).limit(limit).execute().data or []
+        return [
+            {k: v for k, v in {**row, "dados": row.get("dados_estruturados")}.items() if k != "dados_estruturados"}
+            for row in rows
+        ]
+    except Exception:
+        logger.warning("dados_estruturados indisponível para as metas", exc_info=True)
+        return []
+
+
+def listar_lembretes(cliente_id: str | None, paciente_id: str | None = None,
+                     incluir_concluidos: bool = False, limit: int = 500) -> list[dict]:
+    db = _get_client()
+    if not db or not cliente_id:
+        return []
+    try:
+        query = db.table("lembretes").select(_LEMBRETE_COLUMNS).eq("cliente_id", cliente_id)
+        if paciente_id:
+            query = query.eq("paciente_id", paciente_id)
+        if not incluir_concluidos:
+            query = query.is_("concluido_em", "null")
+        return query.order("data").limit(limit).execute().data or []
+    except Exception:
+        logger.warning("lembretes indisponível (migration 2026-11-23 aplicada?)", exc_info=True)
+        return []
+
+
+def salvar_lembrete(cliente_id: str, paciente_id: str | None, texto: str, data: str) -> str | None:
+    db = _get_client()
+    if not db or not cliente_id:
+        return None
+    try:
+        res = db.table("lembretes").insert({
+            "cliente_id": cliente_id, "paciente_id": paciente_id or None, "texto": texto, "data": data,
+        }).execute()
+        return res.data[0]["id"] if res.data else None
+    except Exception:
+        logger.exception("Erro em salvar_lembrete")
+        return None
+
+
+def concluir_lembrete(lembrete_id: str, cliente_id: str, concluido: bool = True) -> bool:
+    db = _get_client()
+    if not db or not lembrete_id or not cliente_id:
+        return False
+    try:
+        valor = datetime.now(timezone.utc).isoformat() if concluido else None
+        res = (
+            db.table("lembretes").update({"concluido_em": valor})
+            .eq("id", lembrete_id).eq("cliente_id", cliente_id).execute()
+        )
+        return bool(res.data)
+    except Exception:
+        logger.exception("Erro em concluir_lembrete")
+        return False
+
+
+def listar_lembretes_para_email(ate_dia: str, limit: int = 2000) -> list[dict]:
+    """Lembretes vencidos ainda sem e-mail, com o e-mail do profissional: [{id, cliente_id, email, nome}]."""
+    db = _get_client()
+    if not db:
+        return []
+    try:
+        rows = (
+            db.table("lembretes").select("id, cliente_id, clientes(email, nome)")
+            .is_("concluido_em", "null").is_("email_enviado_em", "null").lte("data", ate_dia)
+            .limit(limit).execute().data or []
+        )
+        saida = []
+        for row in rows:
+            cliente = row.get("clientes") or {}
+            if isinstance(cliente, list):
+                cliente = cliente[0] if cliente else {}
+            if cliente.get("email"):
+                saida.append({"id": row["id"], "cliente_id": row["cliente_id"],
+                              "email": cliente["email"], "nome": cliente.get("nome") or ""})
+        return saida
+    except Exception:
+        logger.exception("Erro em listar_lembretes_para_email")
+        return []
+
+
+def marcar_lembretes_email(ids: list[str]) -> bool:
+    db = _get_client()
+    if not db or not ids:
+        return False
+    try:
+        db.table("lembretes").update({"email_enviado_em": datetime.now(timezone.utc).isoformat()}) \
+            .in_("id", ids).execute()
+        return True
+    except Exception:
+        logger.exception("Erro em marcar_lembretes_email")
+        return False
+
+
+def _exportar_acompanhamento(db, cliente_id: str) -> dict:
+    """Metas e lembretes (vazio se a migration ainda não rodou)."""
+    try:
+        return {
+            "metas": db.table("metas_paciente").select(_META_COLUMNS).eq("cliente_id", cliente_id).execute().data or [],
+            "lembretes": db.table("lembretes").select(_LEMBRETE_COLUMNS).eq("cliente_id", cliente_id).execute().data or [],
+        }
+    except Exception:
+        logger.warning("Exportação sem metas/lembretes (migration 2026-11-23 aplicada?)", exc_info=True)
+        return {"metas": [], "lembretes": []}
+
+
 def registrar_acesso_prontuario(cliente_id: str | None, paciente_id: str | None, acao: str) -> None:
     """Trilha de auditoria: quem abriu ou alterou qual prontuário, e quando."""
     db = _get_client()
@@ -1306,6 +1722,7 @@ def exportar_dados_cliente(cliente_id: str) -> dict | None:
             "pacientes": _exportar_prontuarios(db, cliente_id),
             "clinica": buscar_marca_clinica(cliente_id),
             "relatorios_paciente": _exportar_relatorios_paciente(db, cliente_id),
+            **_exportar_acompanhamento(db, cliente_id),
         }
     except Exception:
         logger.exception("Erro em exportar_dados_cliente")
@@ -1469,6 +1886,259 @@ def buscar_gasto_diario(escopo: str, dia: str) -> float | None:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# CONTAS INSTITUCIONAIS — universidades (2026-12-15-contas-institucionais.sql)
+# ─────────────────────────────────────────────────────────────────────────────
+# Convenção das buscas: None = sem banco ou erro (não dá para afirmar nada);
+# {} / [] = consultou e não achou. Quem confere o acesso precisa distinguir os
+# dois: uma falha do Supabase não pode deslogar 2.000 alunos de uma vez.
+
+_CAMPOS_INSTITUICAO = (
+    "id, nome, cnpj, franquia_por_aluno, preco_aluno_mes, preco_excedente, "
+    "bloquear_excedente, vigencia_inicio, vigencia_fim, ativa, created_at"
+)
+_CAMPOS_MEMBRO = "id, instituicao_id, email, nome, papel, campus, ativo, created_at, convite_enviado_em"
+_LOTE_MEMBROS = 500
+
+
+def listar_instituicoes() -> list[dict]:
+    db = _get_client()
+    if not db:
+        return []
+    try:
+        return db.table("instituicoes").select(_CAMPOS_INSTITUICAO).order("nome").execute().data or []
+    except Exception:
+        logger.exception("Erro em listar_instituicoes (migration aplicada?)")
+        return []
+
+
+def buscar_instituicao(instituicao_id: str) -> dict | None:
+    db = _get_client()
+    if not db or not instituicao_id:
+        return None
+    try:
+        res = db.table("instituicoes").select(_CAMPOS_INSTITUICAO).eq("id", instituicao_id).limit(1).execute()
+        return res.data[0] if res.data else {}
+    except Exception:
+        logger.exception("Erro em buscar_instituicao")
+        return None
+
+
+def salvar_instituicao(dados: dict, instituicao_id: str | None = None) -> str | None:
+    """Cria (sem id) ou atualiza a instituição. Retorna o id, ou None se falhou."""
+    db = _get_client()
+    if not db:
+        return None
+    try:
+        if instituicao_id:
+            db.table("instituicoes").update(dados).eq("id", instituicao_id).execute()
+            return instituicao_id
+        res = db.table("instituicoes").insert(dados).execute()
+        return res.data[0]["id"] if res.data else None
+    except Exception:
+        logger.exception("Erro em salvar_instituicao")
+        return None
+
+
+def buscar_vinculos_institucionais(email: str) -> list[dict] | None:
+    """Vínculos ativos do e-mail, cada um com a instituição em "instituicoes"."""
+    db = _get_client()
+    if not db or not email:
+        return None
+    try:
+        res = (
+            db.table("instituicao_membros")
+            .select(f"{_CAMPOS_MEMBRO}, instituicoes({_CAMPOS_INSTITUICAO})")
+            .eq("email", email)
+            .eq("ativo", True)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        logger.exception("Erro em buscar_vinculos_institucionais")
+        return None
+
+
+def buscar_membro_institucional(instituicao_id: str, email: str) -> dict | None:
+    db = _get_client()
+    if not db or not instituicao_id or not email:
+        return None
+    try:
+        res = (
+            db.table("instituicao_membros")
+            .select(_CAMPOS_MEMBRO)
+            .eq("instituicao_id", instituicao_id)
+            .eq("email", email)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else {}
+    except Exception:
+        logger.exception("Erro em buscar_membro_institucional")
+        return None
+
+
+def listar_membros_institucionais(instituicao_id: str, somente_ativos: bool = False) -> list[dict]:
+    db = _get_client()
+    if not db or not instituicao_id:
+        return []
+    try:
+        query = db.table("instituicao_membros").select(_CAMPOS_MEMBRO).eq("instituicao_id", instituicao_id)
+        if somente_ativos:
+            query = query.eq("ativo", True)
+        return query.order("campus").order("nome").execute().data or []
+    except Exception:
+        logger.exception("Erro em listar_membros_institucionais")
+        return []
+
+
+def contar_membros_institucionais(instituicao_id: str) -> list[dict] | None:
+    """Papel e campus de cada membro ativo (só essas colunas: serve para somar)."""
+    db = _get_client()
+    if not db or not instituicao_id:
+        return None
+    try:
+        res = (
+            db.table("instituicao_membros")
+            .select("papel, campus")
+            .eq("instituicao_id", instituicao_id)
+            .eq("ativo", True)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        logger.exception("Erro em contar_membros_institucionais")
+        return None
+
+
+def salvar_membros_institucionais(instituicao_id: str, membros: list[dict]) -> int:
+    """Inclui ou atualiza membros (por e-mail) e os reativa. Retorna quantos foram gravados."""
+    db = _get_client()
+    if not db or not instituicao_id or not membros:
+        return 0
+    agora = datetime.now(timezone.utc).isoformat()
+    linhas = [
+        {
+            "instituicao_id": instituicao_id,
+            "email": m["email"],
+            "nome": m.get("nome") or None,
+            "papel": m["papel"],
+            "campus": m.get("campus") or "",
+            "ativo": True,
+            "updated_at": agora,
+        }
+        for m in membros
+    ]
+    gravados = 0
+    try:
+        for inicio in range(0, len(linhas), _LOTE_MEMBROS):
+            lote = linhas[inicio:inicio + _LOTE_MEMBROS]
+            db.table("instituicao_membros").upsert(lote, on_conflict="instituicao_id,email").execute()
+            gravados += len(lote)
+    except Exception:
+        logger.exception("Erro em salvar_membros_institucionais (gravados=%d)", gravados)
+    return gravados
+
+
+def alterar_membro_institucional(instituicao_id: str, membro_id: str, ativo: bool) -> dict | None:
+    """Ativa/desativa um membro desta instituição. Retorna o membro alterado, ou None."""
+    db = _get_client()
+    if not db or not instituicao_id or not membro_id:
+        return None
+    try:
+        res = (
+            db.table("instituicao_membros")
+            .update({"ativo": ativo, "updated_at": datetime.now(timezone.utc).isoformat()})
+            .eq("id", membro_id)
+            .eq("instituicao_id", instituicao_id)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+    except Exception:
+        logger.exception("Erro em alterar_membro_institucional")
+        return None
+
+
+def listar_convites_pendentes(limite: int, instituicao_id: str | None = None, hoje: str | None = None) -> list[dict] | None:
+    """Membros ativos que ainda não receberam o convite por e-mail, com o contrato da instituição.
+
+    Com `hoje` ('AAAA-MM-DD'), só de instituição ativa e em vigência — filtrado no
+    banco, antes do limite: senão os pendentes de um contrato encerrado ocupariam
+    o lote do cron todo dia e os das outras instituições nunca sairiam.
+    """
+    db = _get_client()
+    if not db or limite <= 0:
+        return None
+    try:
+        query = (
+            db.table("instituicao_membros")
+            .select(f"{_CAMPOS_MEMBRO}, instituicoes!inner(nome, ativa, vigencia_inicio, vigencia_fim)")
+            .eq("ativo", True)
+            .is_("convite_enviado_em", "null")
+        )
+        if hoje:
+            query = (
+                query.eq("instituicoes.ativa", True)
+                .lte("instituicoes.vigencia_inicio", hoje)
+                .gte("instituicoes.vigencia_fim", hoje)
+            )
+        if instituicao_id:
+            query = query.eq("instituicao_id", instituicao_id)
+        return query.order("created_at").limit(limite).execute().data or []
+    except Exception:
+        logger.exception("Erro em listar_convites_pendentes (migration de convites aplicada?)")
+        return None
+
+
+def marcar_convites_enviados(membro_ids: list[str]) -> bool:
+    db = _get_client()
+    if not db or not membro_ids:
+        return False
+    agora = datetime.now(timezone.utc).isoformat()
+    try:
+        for inicio in range(0, len(membro_ids), _LOTE_MEMBROS):
+            lote = membro_ids[inicio:inicio + _LOTE_MEMBROS]
+            db.table("instituicao_membros").update({"convite_enviado_em": agora}).in_("id", lote).execute()
+        return True
+    except Exception:
+        logger.exception("Erro em marcar_convites_enviados")
+        return False
+
+
+def registrar_uso_institucional(instituicao_id: str, mes: str, campus: str, laudos: int, custo_usd: float) -> bool:
+    db = _get_client()
+    if not db or not instituicao_id:
+        return False
+    try:
+        db.rpc("registrar_uso_institucional", {
+            "p_instituicao": instituicao_id, "p_mes": mes, "p_campus": campus or "",
+            "p_laudos": int(laudos), "p_custo": round(float(custo_usd), 6),
+        }).execute()
+        return True
+    except Exception:
+        logger.exception("Erro em registrar_uso_institucional (migration aplicada?)")
+        return False
+
+
+def buscar_uso_institucional(instituicao_id: str, mes: str) -> list[dict] | None:
+    """Laudos e custo por campus no mês (mes = 'AAAA-MM-01')."""
+    db = _get_client()
+    if not db or not instituicao_id:
+        return None
+    try:
+        res = (
+            db.table("uso_institucional")
+            .select("campus, laudos, custo_usd")
+            .eq("instituicao_id", instituicao_id)
+            .eq("mes", mes)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        logger.exception("Erro em buscar_uso_institucional")
+        return None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # MARKETING — leads do trial, descadastro e recuperação de checkout
 #
 # Tabelas da migration 2026-11-09-leads-recuperacao-checkout.sql. Toda função
@@ -1620,7 +2290,7 @@ def cliente_tem_plano_pago(email: str, planos: tuple[str, ...] = ("mensal", "sem
             db.table("pagamentos")
             .select("asaas_payment_id")
             .in_("external_reference", [email] + [f"{email}|{plano}" for plano in planos])
-            .in_("status", ["CONFIRMED", "RECEIVED"])
+            .in_("status", sorted(CONFIRMED_STATUSES))
             .limit(1)
             .execute()
         )

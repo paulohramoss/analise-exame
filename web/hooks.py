@@ -69,6 +69,7 @@ def register(app: Flask, build_version: str) -> None:
         g.is_admin = False
         g.premium_payload = None
         g.premium_revoked = False
+        g.instituicao = None  # vínculo da sessão institucional (core.institucional.contexto_da_sessao)
         g.modo = None
 
         if request.path.startswith(("/static", "/health")):
@@ -143,7 +144,9 @@ def register(app: Flask, build_version: str) -> None:
     def set_security_headers(response):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        # Microfone só para o próprio site: a avaliação em áudio é gravada no
+        # navegador (static/avaliacao-audio.js). Iframes de terceiros seguem sem acesso.
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=()")
         # CSP mínima e segura de ativar já: impede clickjacking, <base> injetado e
         # plugins. Restringir script-src exige mover os scripts inline para
         # arquivos/nonce — fica para uma etapa própria.
@@ -233,4 +236,5 @@ def _register_jinja(app: Flask, build_version: str) -> None:
     app.jinja_env.filters["datetime_br"] = presentation.format_datetime_br
     app.jinja_env.filters["exam_label"] = presentation.format_exam_label
     app.jinja_env.filters["date_br"] = presentation.format_date_br
+    app.jinja_env.filters["brl"] = presentation.format_brl
     app.jinja_env.globals["AI_ERROR_CATEGORIES"] = presentation.ERROR_CATEGORIES

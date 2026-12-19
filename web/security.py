@@ -18,7 +18,7 @@ from flask import Response, current_app, flash, g, jsonify, redirect, request, u
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from markupsafe import Markup
 
-from core import db
+from core import db, institucional
 from core.ttl_cache import TTLCache
 from web import config
 
@@ -102,6 +102,24 @@ def get_ip() -> str | None:
 
 def rate_limit_key() -> str:
     return get_ip() or "anonymous"
+
+
+def rate_limit_key_email() -> str:
+    """IP + e-mail do formulário: a turma inteira atrás da mesma Wi-Fi do campus
+    (um IP só, via NAT) não divide o mesmo limite de login/acesso."""
+    email = (request.form.get("email") or "").strip().lower()[:254]
+    return f"{rate_limit_key()}|{email}"
+
+
+def rate_limit_key_sessao() -> str:
+    """IP + sessão premium: o poll de status de cada aluno conta separado.
+
+    Só em rota com @premium_required: numa rota pública, um cookie inventado a
+    cada requisição abriria um limite novo (as rotas públicas ficam só no IP).
+    """
+    cookie = request.cookies.get(PREMIUM_COOKIE, "")
+    marca = hashlib.sha256(cookie.encode("utf-8")).hexdigest()[:16] if cookie else ""
+    return f"{rate_limit_key()}|{marca}"
 
 
 def secure_cookie() -> bool:
@@ -225,6 +243,15 @@ def load_premium_session() -> None:
     ):
         g.premium_revoked = True
         return
+    # Sessão de conta institucional: o vínculo é conferido de novo (com cache
+    # curto). Membro removido, instituição desativada ou contrato vencido perde
+    # o acesso sem precisar revogar sessão por sessão.
+    if institucional.instituicao_do_payment_id(payload.get("pid")):
+        contexto = institucional.contexto_da_sessao(payload.get("pid"), email)
+        if contexto is None:
+            g.premium_revoked = True
+            return
+        g.instituicao = contexto
     g.premium_payload = payload
     g.user_email = email
     g.cliente_id = sessao["id"] if sessao else None

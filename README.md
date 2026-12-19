@@ -38,6 +38,16 @@ O **MedAI Analyzer** (plataforma Three Health) analisa imagens de exames ortopé
 - Fila assíncrona opcional (Redis + RQ) e orçamento de custo diário por escopo
 - LGPD: identificadores removidos do texto clínico, exportação e exclusão de conta pelo titular, retenção automática
 - Painel interno de custos e qualidade (`/admin/custos`) e avaliação de laudos (`evals/`)
+- **Edição do laudo pelo profissional**: corrige, apaga ou acrescenta achados; a versão da IA fica guardada (e pode ser restaurada) e o painel mostra quanto do texto da IA é confirmado e quais seções mais são corrigidas (`core/laudo_edicao.py`)
+- **"O que mudou"** (`/pacientes/<id>/retorno`): exame novo × anterior do mesmo tipo, item a item — laboratoriais pela faixa de referência, dinamometria pelo LSI (critério de retorno ≥ 90%), imagem com achados e impressão lado a lado (`core/comparacao.py`)
+- **Metas por paciente** ("LSI quadríceps ≥ 90", "Ferritina > 50" ou livres com prazo), conferidas a cada exame novo com tendência e progresso, e **lembretes de reavaliação** com e-mail diário sem nome de paciente (`core/acompanhamento.py`, `/cron/lembretes`)
+- **Tela Hoje** (`/hoje`): reavaliações do dia, metas que o último exame moveu e laudos da semana sem validação; **busca única** (`/busca`) por paciente, CPF, exame ou achado; prontuário do paciente em **CSV**
+- **Leitura incerta em amarelo**: a extração declara dúvida por item e checagens pegam vírgula/unidade/lado improváveis; painel laboratorial com filtro "só alterados" e painéis normais recolhidos
+- **Chave do prontuário**: rotação sem perda (`PRONTUARIO_ENCRYPTION_KEYS_ANTIGAS`), verificação e impressão digital (`python -m scripts.prontuario_chaves`)
+- **Raciocínio clínico por áudio**: o fisioterapeuta manda o exame e grava (ou escreve) a avaliação que já faria — onde dói, testes positivos, função, objetivo do paciente. Recebe no topo do laudo o raciocínio pronto: o que o exame mostra, se bate com a clínica (concordante, parcial ou discordante, com achados provavelmente incidentais), sinais de alerta, o que ainda considerar, a conduta pela evidência (citando só os artigos do PubMed do próprio laudo) e um texto simples para o paciente, que também já preenche o "Relatório para o paciente". O áudio é gravado no navegador, transcrito pelo Gemini e não fica guardado (`core/raciocinio.py`, `static/avaliacao-audio.js`)
+- **Laudo em inglês** para profissionais de fora do Brasil: o profissional escolhe o idioma no envio (Português (Brasil) ou English). A análise é a mesma; o laudo pronto, os achados marcados e o painel laboratorial são traduzidos no fim, com etiquetas [STRONG]/[MODERATE], PDF com rótulos e aviso legal em inglês, e a explicação para o paciente e o parecer de correlação escritos direto no idioma (`core/idioma.py`)
+- **Contas institucionais** (universidades com vários campi): a instituição contrata por aluno e a franquia de laudos é somada (alunos ativos × laudos por aluno, por mês); professores e coordenação entram sem custo. A coordenação sobe a turma por CSV ou lista colada, remove e reativa membros e acompanha o uso do mês por campus, com excedente e CSV para faturamento (`/instituicao`). O contrato (vigência, preço, franquia, se o excedente é cobrado ou bloqueia as análises) é cadastrado pela Three Health em `/admin/instituicoes`. Cada membro entra pelo login normal (`/acesso` para criar a senha); membro removido ou contrato vencido perde o acesso em até 1 minuto (`core/institucional.py`, `web/routes/instituicao.py`, migration `2026-12-15-contas-institucionais.sql`) Convite por e-mail em lote pelo painel e envio diário do que sobrar (`/cron/convites`), com aviso pronto para a turma. Teste de carga com N campi: `python scripts/carga_institucional.py --campi 10`.
+- **Operação**: cache compartilhado no Redis (análises e PubMed), alerta de erros de IA (`core/ai_monitor.py`), fila prioritária para plano pago com retentativa (`python -m scripts.reprocessar_fila`) e testes de ponta a ponta no navegador (`e2e/`, `pytest e2e`)
 
 ---
 
@@ -300,7 +310,10 @@ custo diário.
 curl -X POST http://localhost:5000/api/analyze \
   -H "X-API-Key: sua_chave_de_acesso" \
   -F "exam_image=@/caminho/para/exame.jpg" \
-  -F "description=Ressonância magnética do joelho direito"
+  -F "description=Ressonância magnética do joelho direito" \
+  -F "laudo_idioma=en" \   # opcional: pt-BR (padrão) ou en
+  -F "clinical_evaluation=Dor anterior há 3 meses, Clarke +, quer voltar a correr" \
+  -F "evaluation_audio=@avaliacao.m4a"   # opcionais: avaliação escrita e/ou em áudio
 ```
 
 **Resposta de exemplo:**
@@ -311,9 +324,13 @@ curl -X POST http://localhost:5000/api/analyze \
   "exam_type": "joelho",
   "analysis": "## 1. IDENTIFICAÇÃO DO EXAME\n...",
   "references_used": 2,
-  "model_used": "gemini-2.5-flash"
+  "model_used": "gemini-2.5-flash",
+  "laudo_idioma": "pt-BR"
 }
 ```
+
+Com `laudo_idioma=en`, o laudo volta em inglês. Se a tradução falhar, ele vem em
+português, com `"laudo_idioma": "pt-BR"` e `"translation_failed": true`.
 
 ---
 

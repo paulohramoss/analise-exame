@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 from flask import request
 
-from core import annotations, lab_tests
+from core import annotations, idioma, lab_tests
 from core.analyzer import pretty_model_name
 from web import config, security
 
@@ -38,6 +38,7 @@ ERROR_CATEGORIES = {
 
 
 # ── Formulários ───────────────────────────────────────────────────────────────
+
 
 def has_privacy_consent() -> bool:
     value = (request.form.get("privacy_consent") or "").strip().lower()
@@ -112,6 +113,7 @@ def detect_modalidade(user_description: str) -> str | None:
 
 # ── Filtros de template ───────────────────────────────────────────────────────
 
+
 def format_exam_label(value: str | None) -> str:
     key = (value or "").strip().lower()
     return _EXAM_LABELS.get(key, (value or "Exame Ortopédico").replace("_", " ").title())
@@ -141,14 +143,23 @@ def format_date_br(value) -> str:
     return value.strftime("%d/%m/%Y")
 
 
+def format_brl(value) -> str:
+    """Valor em reais no formato brasileiro: 1234.5 → "R$ 1.234,50"."""
+    try:
+        numero = float(value or 0)
+    except (TypeError, ValueError):
+        numero = 0.0
+    return "R$ " + f"{numero:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
 # ── Resultado da análise ──────────────────────────────────────────────────────
+
 
 def build_consensus_info(model_used: str = "", analysis: str = "") -> dict:
     model_text = model_used or ""
     lower_model = model_text.lower()
     dual = "claude" in lower_model and "consenso" in lower_model
-    strong_count = (analysis or "").count("[FORTE]")
-    moderate_count = (analysis or "").count("[MODERADO]")
+    strong_count, moderate_count = idioma.contar_etiquetas(analysis)
 
     if dual:
         # model_used = "<gemini> + <claude> → consenso" (ver analyzer._produce_final_analysis)
@@ -159,10 +170,7 @@ def build_consensus_info(model_used: str = "", analysis: str = "") -> dict:
             "enabled": True,
             "status": "Consenso dual concluído",
             "label": "Gemini + Claude",
-            "description": (
-                "Dois modelos analisaram o exame de forma independente. A síntese final prioriza achados "
-                "convergentes e rebaixa ou descarta achados com evidência insuficiente."
-            ),
+            "description": ("Dois modelos analisaram o exame de forma independente. A síntese final prioriza achados convergentes e rebaixa ou descarta achados com evidência insuficiente."),
             "model_a": model_a,
             "model_b": model_b,
             "strong_count": strong_count,
@@ -173,10 +181,7 @@ def build_consensus_info(model_used: str = "", analysis: str = "") -> dict:
         "enabled": False,
         "status": "Análise por IA concluída",
         "label": model_text or "Modelo principal",
-        "description": (
-            "Laudo gerado pelo modelo principal configurado no servidor. A revisão clínica do profissional "
-            "responsável continua obrigatória."
-        ),
+        "description": ("Laudo gerado pelo modelo principal configurado no servidor. A revisão clínica do profissional responsável continua obrigatória."),
         "model_a": model_text or "Modelo principal",
         "model_b": "",
         "strong_count": strong_count,
@@ -184,30 +189,36 @@ def build_consensus_info(model_used: str = "", analysis: str = "") -> dict:
     }
 
 
+def exam_type_label(exam_type: str, laudo_idioma: str | None = None) -> str:
+    """Região/tipo do exame para exibição ("pe_tornozelo" → "Pe Tornozelo" / "Foot and ankle")."""
+    exam_type = exam_type or ""
+    if idioma.em_ingles(laudo_idioma) and exam_type in idioma.REGIOES_EN:
+        return idioma.REGIOES_EN[exam_type]
+    return exam_type.replace("_", " ").title()
+
+
 def result_view(result: dict) -> dict:
     """Campos comuns de um resultado de análise para a resposta (JSON ou template)."""
+    laudo_idioma = idioma.normalizar(result.get("idioma"))
     return {
         "analysis": result["analysis"],
-        # Mesmo rótulo do laudo salvo ("US Transvaginal — Controle Folicular", "Pé e Tornozelo").
-        "exam_type": format_exam_label(result["exam_type"]),
+        "exam_type": result["exam_type"].replace("_", " ").title(),
         "references_used": result["references_used"],
         "model_used": result["model_used"],
         "consensus": build_consensus_info(result["model_used"], result["analysis"]),
         "annotations": annotations.sanitize_stored(result.get("annotations"), result.get("num_images")),
         # Marcação de achados só existe no laudo de imagem (não em dinamometria/laboratoriais).
         "show_findings": result["exam_type"] not in STRUCTURED_EXAM_TYPES,
-        "lab_dashboard": lab_tests.dashboard(result.get("structured")) if result["exam_type"] == "laboratorial" else None,
+        "lab_dashboard": (lab_tests.dashboard(result.get("structured"), idioma=laudo_idioma) if result["exam_type"] == "laboratorial" else None),
     }
 
 
 # ── Mensagens de erro da IA ───────────────────────────────────────────────────
 
+
 def gemini_key_missing_message() -> str:
     if config.is_local_runtime():
-        return (
-            "Erro: chave do Gemini não configurada. No ambiente local, edite o arquivo .env "
-            "e preencha GEMINI_API_KEY=sua_chave. Também aceito GOOGLE_API_KEY como alias."
-        )
+        return "Erro: chave do Gemini não configurada. No ambiente local, edite o arquivo .env e preencha GEMINI_API_KEY=sua_chave. Também aceito GOOGLE_API_KEY como alias."
     return "Serviço de análise temporariamente indisponível. Tente novamente mais tarde."
 
 
@@ -217,10 +228,12 @@ def ai_error_response(exc: Exception) -> tuple[str, int]:
     Antes cada rota tinha a própria cadeia de ifs (com textos diferentes para o
     mesmo erro). Detalhes de configuração só aparecem em ambiente local.
     """
+    from core import ai_monitor
     from core.analyzer import ExamReadError
 
     if isinstance(exc, ExamReadError):
         return str(exc), 422
+    ai_monitor.registrar("erro_provedor", type(exc).__name__)
     error_lower = str(exc).lower()
     code = getattr(exc, "code", None)
     if "api key not valid" in error_lower or "invalid api key" in error_lower or "api_key_invalid" in error_lower:

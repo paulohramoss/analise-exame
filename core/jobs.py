@@ -29,6 +29,9 @@ from core.logging_config import bind_trace_id, current_trace_id, unbind_trace_id
 logger = logging.getLogger(__name__)
 
 _QUEUE_NAME = os.environ.get("ANALYSIS_QUEUE_NAME", "analysis")
+# Plano pago (premium e API) passa na frente do trial: o worker esvazia esta fila primeiro.
+_PRIORITY_QUEUE_NAME = f"{_QUEUE_NAME}-prioridade"
+_PRIORITY_MODES = {"premium", "api"}
 _JOB_TIMEOUT_SECONDS = int(os.environ.get("ANALYSIS_JOB_TIMEOUT_SECONDS", "180"))
 _JOB_RESULT_TTL_SECONDS = int(os.environ.get("ANALYSIS_JOB_RESULT_TTL_SECONDS", "3600"))
 
@@ -65,13 +68,55 @@ def _get_redis_connection():
     return _redis_conn
 
 
-def get_queue():
-    """Retorna a Queue RQ, ou None se Redis não estiver disponível."""
+def _retries() -> int:
+    try:
+        return max(0, int(os.environ.get("ANALYSIS_JOB_RETRIES", "1")))
+    except ValueError:
+        return 1
+
+
+def get_queue(priority: bool = False):
+    """Retorna a Queue RQ (a prioritária para plano pago), ou None se Redis não estiver disponível."""
     connection = _get_redis_connection()
     if connection is None:
         return None
     import rq
-    return rq.Queue(_QUEUE_NAME, connection=connection)
+    return rq.Queue(_PRIORITY_QUEUE_NAME if priority else _QUEUE_NAME, connection=connection)
+
+
+def get_queues() -> list:
+    """Filas na ordem em que o worker deve consumir: prioritária primeiro."""
+    queues = [get_queue(priority=True), get_queue()]
+    return [q for q in queues if q is not None]
+
+
+def requeue_failed(limit: int = 100) -> dict:
+    """Reprocessa jobs que falharam por erro de infraestrutura/IA (não os de arquivo inválido).
+
+    Uso: `python -m scripts.reprocessar_fila`. Jobs com `user_error` (arquivo não é
+    exame, pedido em vez de resultado…) falhariam de novo e ficam de fora.
+    """
+    connection = _get_redis_connection()
+    if connection is None:
+        return {"reprocessados": 0, "ignorados": 0, "disponivel": False}
+    import rq
+
+    stats = {"reprocessados": 0, "ignorados": 0, "disponivel": True}
+    for queue in get_queues():
+        registry = rq.registry.FailedJobRegistry(queue=queue)
+        for job_id in registry.get_job_ids()[:limit]:
+            try:
+                job = rq.job.Job.fetch(job_id, connection=connection)
+            except Exception:
+                continue
+            if (job.meta or {}).get("user_error"):
+                stats["ignorados"] += 1
+                continue
+            job.meta["stage"] = "na_fila"
+            job.save_meta()
+            registry.requeue(job_id)
+            stats["reprocessados"] += 1
+    return stats
 
 
 def health_check_redis() -> bool:
@@ -98,10 +143,14 @@ def enqueue_analysis(owner: str | None = None, **kwargs) -> str | None:
     `owner` identifica quem pode consultar o resultado (ver get_job_status) e
     fica em job.meta, fora dos argumentos da função.
     """
-    queue = get_queue()
+    priority = kwargs.get("mode") in _PRIORITY_MODES
+    queue = get_queue(priority=priority)
     if queue is None:
         return None
+    import rq
+
     kwargs.setdefault("trace_id", current_trace_id())
+    retries = _retries()
     job = queue.enqueue(
         "core.jobs.run_analysis_job",
         kwargs=kwargs,
@@ -109,8 +158,10 @@ def enqueue_analysis(owner: str | None = None, **kwargs) -> str | None:
         result_ttl=_JOB_RESULT_TTL_SECONDS,
         failure_ttl=_JOB_RESULT_TTL_SECONDS,
         meta={"owner": owner, "stage": "na_fila"},
+        # Sem intervalo: volta direto para a fila (não depende do scheduler do RQ).
+        retry=rq.Retry(max=retries) if retries else None,
     )
-    logger.info("Análise enfileirada (job_id=%s, mode=%s)", job.id, kwargs.get("mode"))
+    logger.info("Análise enfileirada (job_id=%s, mode=%s, fila=%s)", job.id, kwargs.get("mode"), queue.name)
     return job.id
 
 
@@ -167,6 +218,10 @@ def run_analysis_job(
     display_extra: dict | None = None,
     trace_id: str | None = None,
     exam_category: str = "imagem",
+    laudo_idioma: str = "pt-BR",
+    avaliacao_texto: str = "",
+    avaliacao_audio: tuple | None = None,
+    instituicao: dict | None = None,
 ) -> dict:
     """
     Executado pelo worker RQ (processo separado, sem contexto Flask).
@@ -181,6 +236,8 @@ def run_analysis_job(
         chamador). Não é mais enviado pelo app; mantido só para que jobs já
         enfileirados antes do deploy continuem desserializando.
     cost_scopes: [(scope, cap_usd), ...] pré-calculados no processo web.
+    instituicao: vínculo institucional da sessão (core.institucional), para
+        somar o laudo na franquia do mês. None fora de conta institucional.
     persist: kwargs extras para db.salvar_analise (ip_address, user_agent,
         cliente_id, responsavel, descricao_usuario, modalidade, sessao_id).
     exam_category: "imagem", "dinamometria", "laboratorial" ou "folicular" (padrão para jobs
@@ -196,6 +253,8 @@ def run_analysis_job(
             user_description=user_description, model_name=model_name, api_key=api_key,
             anthropic_api_key=anthropic_api_key, exclude_gemini_cost=exclude_gemini_cost,
             cost_scopes=cost_scopes, persist=persist, display_extra=display_extra, exam_category=exam_category,
+            laudo_idioma=laudo_idioma, avaliacao_texto=avaliacao_texto, avaliacao_audio=avaliacao_audio,
+            instituicao=instituicao,
         )
     finally:
         unbind_trace_id(token)
@@ -212,6 +271,17 @@ def _set_meta(key: str, value) -> None:
         logger.debug("Não foi possível atualizar job.meta[%s]", key, exc_info=True)
 
 
+def _disable_retry() -> None:
+    try:
+        import rq
+
+        job = rq.get_current_job()
+        if job is not None:
+            job.retries_left = None
+    except Exception:
+        logger.debug("Sem job atual para desligar a retentativa.", exc_info=True)
+
+
 def _set_stage(stage: str) -> None:
     """Publica a etapa atual em job.meta (lida pela página de espera via get_job_status)."""
     _set_meta("stage", stage)
@@ -220,7 +290,8 @@ def _set_stage(stage: str) -> None:
 def _run_analysis(
     *, mode, images, image_meta, exam_filename, user_description, model_name,
     api_key, anthropic_api_key, exclude_gemini_cost, cost_scopes, persist, display_extra,
-    exam_category="imagem",
+    exam_category="imagem", laudo_idioma="pt-BR", avaliacao_texto="", avaliacao_audio=None,
+    instituicao=None,
 ) -> dict:
     logger.info("Job de análise iniciado (mode=%s, imagens=%d)", mode, len(images))
     t0 = time.time()
@@ -228,22 +299,28 @@ def _run_analysis(
         result = _analyze(
             images=images, exam_filename=exam_filename, api_key=api_key, user_description=user_description,
             model_name=model_name, anthropic_api_key=anthropic_api_key, persist=persist,
-            cost_scopes=cost_scopes, exam_category=exam_category,
+            cost_scopes=cost_scopes, exam_category=exam_category, laudo_idioma=laudo_idioma,
+            avaliacao_texto=avaliacao_texto, avaliacao_audio=avaliacao_audio,
         )
     except Exception as exc:
         from core.analyzer import ExamReadError
 
         if isinstance(exc, ExamReadError):
             _set_meta("user_error", str(exc))  # mensagem para o usuário (ver get_job_status)
+            _disable_retry()  # o mesmo arquivo falharia de novo
+        else:
+            from core import ai_monitor
+
+            ai_monitor.registrar("erro_provedor", type(exc).__name__)
         raise
     return _finish_analysis(
         result, mode=mode, images=images, image_meta=image_meta, persist=persist, cost_scopes=cost_scopes,
-        exclude_gemini_cost=exclude_gemini_cost, display_extra=display_extra, t0=t0,
+        exclude_gemini_cost=exclude_gemini_cost, display_extra=display_extra, t0=t0, instituicao=instituicao,
     )
 
 
 def _analyze(*, images, exam_filename, api_key, user_description, model_name, anthropic_api_key, persist,
-             cost_scopes, exam_category):
+             cost_scopes, exam_category, laudo_idioma="pt-BR", avaliacao_texto="", avaliacao_audio=None):
     from core import cost_tracking
     from core.analyzer import analyze_exam_from_bytes
     from web.posthog import init_posthog
@@ -261,11 +338,14 @@ def _analyze(*, images, exam_filename, api_key, user_description, model_name, an
         on_late_usage=cost_tracking.late_usage_recorder(cost_scopes),
         on_progress=_set_stage,
         exam_category=exam_category,
+        laudo_idioma=laudo_idioma,
+        avaliacao_texto=avaliacao_texto,
+        avaliacao_audio=tuple(avaliacao_audio) if avaliacao_audio else None,
     )
 
 
 def _finish_analysis(result, *, mode, images, image_meta, persist, cost_scopes, exclude_gemini_cost,
-                     display_extra, t0) -> dict:
+                     display_extra, t0, instituicao=None) -> dict:
     """Custo, gravação e dados de exibição de uma análise concluída pelo worker."""
     from core import cost_tracking, db
     from web.posthog import analysis_not_saved
@@ -281,6 +361,10 @@ def _finish_analysis(result, *, mode, images, image_meta, persist, cost_scopes, 
         for scope, _cap in cost_scopes:
             cost_tracking.add_spend(scope, own_cost_usd)
     cost_tracking.record_outcome(mode, result.get("model_used", ""), own_cost_usd)
+    if instituicao:
+        from core import institucional
+
+        institucional.registrar_uso(instituicao, own_cost_usd)
 
     _set_stage("salvando")
     analise_id = db.salvar_analise_com_imagens(

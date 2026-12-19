@@ -20,10 +20,13 @@ if Limiter is not None:
     )
 
 
-def rate_limit(env_name: str, default: str, methods: list[str] | None = None):
-    """Limite por IP lido de `env_name` (formato do flask-limiter, ex.: "10 per hour")."""
+def rate_limit(env_name: str, default: str, methods: list[str] | None = None, key_func=None):
+    """Limite lido de `env_name` (formato do flask-limiter, ex.: "10 per hour").
+
+    A chave padrão é o IP; `key_func` troca por outra (ex.: IP + e-mail).
+    """
     def decorator(fn):
         if limiter is None:
             return fn
-        return limiter.limit(os.environ.get(env_name, default), methods=methods)(fn)
+        return limiter.limit(os.environ.get(env_name, default), methods=methods, key_func=key_func)(fn)
     return decorator

@@ -356,12 +356,28 @@
                         <button type="button" onclick="downloadPDF()" class="btn-pdf">{{ layout.icon("printer", 16) }} Imprimir / PDF</button>
                                                 <button type="button" onclick="copyReport()" class="btn-secondary btn-small">{{ layout.icon("copy", 16) }} Copiar</button>
                         {% if analysis_id and g.cliente_id %}
+                        <a href="{{ url_for('laudos.laudo_detalhe', analise_id=analysis_id) }}#edit-laudo" class="btn-secondary btn-small">{{ layout.icon("edit", 16) }} Revisar e editar</a>
                         <a href="{{ url_for('laudos.relatorio_paciente', analise_id=analysis_id) }}" class="btn-secondary btn-small">{{ layout.icon("file-text", 16) }} Relatório para o paciente</a>
                         {% endif %}
                     </div>
                 </div>
 
-                <div class="report-content" id="report-content">
+                {% if evaluation_warning %}
+                <p class="evaluation-note" role="note">{{ evaluation_warning }}</p>
+                {% endif %}
+                {% if reasoning_failed %}
+                <p class="evaluation-note" role="note">Não foi possível montar o raciocínio clínico desta vez: o laudo do exame está completo abaixo. Envie de novo para tentar outra vez.</p>
+                {% endif %}
+                {% if evaluation_transcript %}
+                <details class="evaluation-transcript">
+                    <summary>O que entendemos do seu áudio</summary>
+                    <p>{{ evaluation_transcript }}</p>
+                </details>
+                {% endif %}
+                {% if translation_failed %}
+                <p class="translation-note" role="note">Não foi possível traduzir o laudo para o inglês desta vez: ele está em português. Envie o exame de novo para tentar outra vez. · The report could not be translated this time and is shown in Portuguese.</p>
+                {% endif %}
+                <div class="report-content" id="report-content" data-lang="{{ laudo_idioma|default('pt-BR') }}"{% if laudo_idioma == 'en' %} lang="en"{% endif %}>
                     {{ analysis }}
                 </div>
             </div>
@@ -432,15 +448,16 @@
             const analysisId = examMeta.analysis_id;
             const consensus = JSON.parse(document.getElementById('data-consensus').textContent || 'null');
             const images = Array.from(document.querySelectorAll('.exam-images-gallery img'))
-                .map((img, i) => ({ src: img.src, label: `Imagem ${i + 1}` }));
+                .map((img, i) => ({ src: img.src, label: `${reportContent.dataset.lang === 'en' ? 'Image' : 'Imagem'} ${i + 1}` }));
             const findings = JSON.parse(document.getElementById('data-annotations').textContent || '[]');
 
             openLaudoPdf({
                 reportHTML: reportContent.innerHTML,
-                generatedAt: laudoNowBR(),
+                generatedAt: laudoNowBR(reportContent.dataset.lang),
                 documentId: analysisId ? String(analysisId).slice(0, 8).toUpperCase() : '',
                 responsible,
-                meta: laudoPdfMeta({ ...examMeta, num_images: images.length }, consensus),
+                meta: laudoPdfMeta({ ...examMeta, num_images: images.length }, consensus, reportContent.dataset.lang),
+                lang: reportContent.dataset.lang,
                 clinicalInfo: userDesc,
                 images,
                 findings,
