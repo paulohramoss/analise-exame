@@ -86,7 +86,7 @@ def test_analysis_events_carry_no_clinical_text(client, monkeypatch):
         "exam_type": "joelho", "analysis": "Rotura completa do LCA", "references_used": 0,
         "model_used": "gemini-2.5-flash", "num_images": 1, "usage": [],
     }))
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
     client.post(
         "/analyze",

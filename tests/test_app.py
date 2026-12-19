@@ -114,7 +114,7 @@ def test_admin_entrar_without_admin_key_configured_returns_403(client, monkeypat
     monkeypatch.setenv("ADMIN_KEY", "")
     monkeypatch.setattr(config, "is_local_runtime", lambda: False)
 
-    resp = client.get("/admin/entrar?key=qualquer")
+    resp = client.post("/admin/entrar", data={"key": "qualquer"})
 
     assert resp.status_code == 403
 
@@ -122,7 +122,7 @@ def test_admin_entrar_without_admin_key_configured_returns_403(client, monkeypat
 def test_admin_entrar_with_wrong_key_returns_403(client, monkeypatch):
     monkeypatch.setenv("ADMIN_KEY", "chave-correta")
 
-    resp = client.get("/admin/entrar?key=chave-errada")
+    resp = client.post("/admin/entrar", data={"key": "chave-errada"})
 
     assert resp.status_code == 403
 
@@ -130,14 +130,44 @@ def test_admin_entrar_with_wrong_key_returns_403(client, monkeypatch):
 def test_admin_entrar_with_correct_key_sets_admin_cookie(client, monkeypatch):
     monkeypatch.setenv("ADMIN_KEY", "chave-correta")
 
-    resp = client.get("/admin/entrar?key=chave-correta")
+    resp = client.post("/admin/entrar", data={"key": "chave-correta"})
 
     assert resp.status_code == 302
     assert security.ADMIN_COOKIE in resp.headers.get("Set-Cookie", "")
+    assert client.get("/admin/custos").status_code != 403
+
+
+def test_admin_entrar_get_shows_form_and_ignores_key_in_url(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "chave-correta")
+
+    resp = client.get("/admin/entrar?key=chave-correta")
+
+    assert resp.status_code == 200
+    assert security.ADMIN_COOKIE not in resp.headers.get("Set-Cookie", "")
+    assert "não é mais aceita pela URL" in resp.get_data(as_text=True)
+
+
+def test_trocar_admin_key_revoga_cookie_admin(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "chave-antiga")
+    client.post("/admin/entrar", data={"key": "chave-antiga"})
+    assert client.get("/admin/custos").status_code != 403
+
+    monkeypatch.setenv("ADMIN_KEY", "chave-nova")
+
+    assert client.get("/admin/custos").status_code == 403
+
+
+def test_cookie_admin_expira(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "chave-correta")
+    client.post("/admin/entrar", data={"key": "chave-correta"})
+    monkeypatch.setattr(security, "ADMIN_COOKIE_MAX_AGE", -1)
+
+    assert client.get("/admin/custos").status_code == 403
 
 
 def test_admin_sair_removes_admin_cookie(client):
-    resp = client.get("/admin/sair")
+    assert client.get("/admin/sair").status_code == 200  # GET só mostra o botão
+    resp = client.post("/admin/sair")
     assert resp.status_code == 302
     set_cookie = resp.headers.get("Set-Cookie", "")
     assert security.ADMIN_COOKIE in set_cookie

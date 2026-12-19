@@ -155,6 +155,7 @@ body { font-family: 'Nunito', Arial, sans-serif; font-size: 12.5px; color: var(-
             analysis: 'Análise de apoio por inteligência artificial',
             docTitle: 'Laudo Three Health',
             subtitle: 'Ortopedia · Sistema musculoesquelético',
+            subtitleFollicular: 'Ginecologia · Ultrassonografia transvaginal',
             banner: '<strong>Documento de apoio gerado por IA — não é laudo radiológico nem diagnóstico médico.</strong> Baseado apenas nas imagens enviadas (em RM/TC, cortes selecionados, não o estudo completo). Deve ser revisado por profissional habilitado antes de qualquer decisão.',
             validationTitle: 'Validação do profissional responsável',
             validationText: 'Declaro que revisei as imagens e o conteúdo desta análise, e que a conduta adotada, dentro das atribuições da minha profissão, é de minha responsabilidade.',
@@ -180,6 +181,7 @@ body { font-family: 'Nunito', Arial, sans-serif; font-size: 12.5px; color: var(-
             analysis: 'AI-assisted analysis',
             docTitle: 'Three Health report',
             subtitle: 'Orthopedics · Musculoskeletal system',
+            subtitleFollicular: 'Gynecology · Transvaginal ultrasound',
             banner: '<strong>AI-generated support document — not a radiology report or a medical diagnosis.</strong> Based only on the images provided (for MRI/CT, selected slices, not the full study). It must be reviewed by a licensed professional before any decision.',
             validationTitle: 'Review by the responsible professional',
             validationText: 'I declare that I have reviewed the images and the content of this analysis, and that the management adopted, within the scope of my profession, is my responsibility.',
@@ -202,8 +204,8 @@ body { font-family: 'Nunito', Arial, sans-serif; font-size: 12.5px; color: var(-
         const images = (opts.images || []).filter(img => img && img.src);
         const meta = (opts.meta || []).filter(m => m && m.value);
         // Controle folicular não é exame musculoesquelético: o subtítulo segue o tipo do exame.
-        const isFollicular = meta.some(m => /folicular|transvaginal/i.test(m.value));
-        const subtitle = isFollicular ? 'Ginecologia · Ultrassonografia transvaginal' : 'Ortopedia · Sistema musculoesquelético';
+        const isFollicular = meta.some(m => /folicular|follicle|transvaginal/i.test(m.value));
+        const subtitle = isFollicular ? t.subtitleFollicular : t.subtitle;
 
         const identItems = [
             `<div class="ident-wide"><span class="label">${esc(t.responsible)}</span>
@@ -259,7 +261,7 @@ body { font-family: 'Nunito', Arial, sans-serif; font-size: 12.5px; color: var(-
         </div>
         <div class="doc-title-block">
             <div class="doc-title">${esc(t.analysis)}</div>
-            <div class="doc-subtitle">${esc(t.subtitle)}</div>
+            <div class="doc-subtitle">${esc(subtitle)}</div>
         </div>
     </header>
 
@@ -289,7 +291,6 @@ body { font-family: 'Nunito', Arial, sans-serif; font-size: 12.5px; color: var(-
         <div class="disclaimer">${t.disclaimer}</div>
     </footer>
 </div>
-<script>window.onload = function () { window.print(); };<\/script>
 </body>
 </html>`;
     }
@@ -304,6 +305,14 @@ body { font-family: 'Nunito', Arial, sans-serif; font-size: 12.5px; color: var(-
         }
         win.document.write(buildLaudoHTML(opts));
         win.document.close();
+        // A impressão é disparada daqui, não por uma tag script no documento: a
+        // janela herda a CSP da página (script-src com nonce) e o bloquearia.
+        const print = () => { win.focus(); win.print(); };
+        if (win.document.readyState === 'complete') {
+            setTimeout(print, 0);
+        } else {
+            win.addEventListener('load', print, { once: true });
+        }
     }
 
     function nowBR(lang) {

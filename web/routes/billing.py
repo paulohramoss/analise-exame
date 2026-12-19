@@ -10,6 +10,7 @@ from werkzeug.security import generate_password_hash
 from core import asaas, db
 from core.email_validation import validar_email_cadastro
 from web import accounts, config, marketing, posthog, security
+from web.extensions import rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,8 @@ def checkout_pending():
 
 
 @bp.route("/api/payment/status")
+# O polling do checkout faz ~12 consultas/min; cada uma chama a API do Asaas.
+@rate_limit("PAYMENT_STATUS_RATE_LIMIT", "30 per minute;300 per hour")
 def payment_status():
     """Verifica o status de uma cobrança no Asaas (usado pelo polling do frontend)."""
     payment_id = request.args.get("id", "").strip()

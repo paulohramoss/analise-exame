@@ -2,6 +2,7 @@
 
 import hmac
 import logging
+import secrets
 
 from flask import Blueprint, flash, g, make_response, redirect, render_template, request, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -19,30 +20,49 @@ ACESSO_LINK_ENVIADO = (
     "Se houver um plano ativo para este e-mail, enviamos um link de acesso. "
     "Confira sua caixa de entrada (e o spam) — o link vale por 24 horas."
 )
+_DUMMY_HASH: str | None = None
+
+
+def _dummy_password_hash() -> str:
+    """Hash de uma senha aleatória, no mesmo algoritmo das senhas reais (gerado uma vez)."""
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = generate_password_hash(secrets.token_urlsafe(32))
+    return _DUMMY_HASH
+
+
 _CREDENCIAIS_INVALIDAS = "E-mail ou senha inválidos. Se ainda não criou sua senha, use “Recuperar acesso”."
 
 
 # ── Acesso admin (testes internos) ────────────────────────────────────────────
 
-@bp.route("/admin/entrar")
+@bp.route("/admin/entrar", methods=["GET", "POST"])
+@rate_limit("ADMIN_LOGIN_RATE_LIMIT", "10 per hour", methods=["POST"])
 def admin_entrar():
     """
     Concede acesso de teste via cookie admin, protegido pela variável ADMIN_KEY.
     Em ambiente local, sem ADMIN_KEY, uma chave temporária é gerada por processo
     e registrada no log de inicialização (ver config.GENERATED_LOCAL_ADMIN_KEY).
-    Uso: /admin/entrar?key=SUA_ADMIN_KEY — para revogar: /admin/sair
+
+    A chave vai no corpo de um POST (formulário em GET): na URL ela ficaria no
+    histórico do navegador e nos logs de proxy/CDN. Para revogar: /admin/sair
+    (POST), ou trocar a ADMIN_KEY — isso invalida todos os cookies admin.
     """
     admin_key = config.get_admin_key()
     if not admin_key:
         return "ADMIN_KEY não configurada no servidor. Defina ADMIN_KEY nas variáveis de ambiente.", 403
 
-    provided = request.args.get("key", "").strip()
-    if not provided or not hmac.compare_digest(provided, admin_key):
-        return "Chave inválida.", 403
+    if request.method == "GET":
+        # Link antigo com ?key=: não aceita mais a chave pela URL.
+        erro = "Por segurança, a chave não é mais aceita pela URL. Use o formulário." if request.args.get("key") else ""
+        return render_template("admin_entrar.html", erro=erro)
 
-    token = security.serializer().dumps({"admin": True}, salt=security.ADMIN_SALT)
+    provided = request.form.get("key", "").strip()
+    if not provided or not hmac.compare_digest(provided.encode("utf-8"), admin_key.encode("utf-8")):
+        return render_template("admin_entrar.html", erro="Chave inválida."), 403
+
     resp = make_response(redirect(url_for("analysis.index")))
-    return security.set_signed_cookie(resp, security.ADMIN_COOKIE, token, security.ADMIN_COOKIE_MAX_AGE)
+    return security.start_admin_session(resp, admin_key)
 
 
 @bp.route("/admin/custos")
@@ -89,9 +109,12 @@ def _estado_chave_prontuario() -> dict:
     }
 
 
-@bp.route("/admin/sair")
+@bp.route("/admin/sair", methods=["GET", "POST"])
 def admin_sair():
-    """Remove o cookie de acesso admin."""
+    """Remove o cookie de acesso admin. Só por POST (GET mostra o botão): um
+    link ou <img> de outro site não consegue encerrar a sessão."""
+    if request.method == "GET":
+        return render_template("sair.html", action=url_for("auth.admin_sair"), titulo="Sair do acesso admin")
     resp = make_response(redirect(url_for("analysis.index")))
     resp.delete_cookie(security.ADMIN_COOKIE)
     return resp
@@ -149,9 +172,12 @@ def acesso_verificar():
     return redirect(url_for("auth.acesso"))
 
 
-@bp.route("/premium/logout")
+@bp.route("/premium/logout", methods=["GET", "POST"])
 def premium_logout():
-    """Remove o cookie premium (logout)."""
+    """Remove o cookie premium (logout). Só por POST (GET mostra o botão): um
+    link ou <img> de outro site não consegue deslogar o usuário."""
+    if request.method == "GET":
+        return render_template("sair.html", action=url_for("auth.premium_logout"), titulo="Sair da conta")
     if g.get("cliente_id") and posthog.posthog_client is not None:
         posthog.posthog_client.capture("premium_session_ended")
     resp = make_response(redirect(url_for("auth.login")))
@@ -182,7 +208,10 @@ def login():
     # por e-mail (/acesso), que comprova a posse da caixa.
     plan = accounts.find_active_plan(email)
     senha_hash = db.buscar_senha_hash_cliente(email) if plan else None
-    if not plan or not senha_hash or not check_password_hash(senha_hash, senha):
+    # Sempre calcula um hash (o de mentira quando não há conta/senha): o tempo de
+    # resposta não denuncia quais e-mails são clientes.
+    senha_ok = check_password_hash(senha_hash or _dummy_password_hash(), senha)
+    if not plan or not senha_hash or not senha_ok:
         flash(_CREDENCIAIS_INVALIDAS, "error")
         return render_template("login.html", email=email)
 

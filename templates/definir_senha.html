@@ -93,9 +93,8 @@
       <div class="pw-wrap">
         <input type="password" id="senha" name="senha"
                placeholder="Mínimo 8 caracteres"
-               required autocomplete="new-password"
-               oninput="updateStrength(this.value); checkMatch()">
-        <button type="button" class="pw-toggle" onclick="togglePw('senha', this)" aria-label="Mostrar senha">{{ layout.icon("eye", 18, "icon-show") }}{{ layout.icon("eye-off", 18, "icon-hide") }}</button>
+               required autocomplete="new-password">
+        <button type="button" class="pw-toggle" data-pw-target="senha" aria-label="Mostrar senha">{{ layout.icon("eye", 18, "icon-show") }}{{ layout.icon("eye-off", 18, "icon-hide") }}</button>
       </div>
       <div class="strength-bar"><div class="strength-fill" id="strength-fill"></div></div>
       <span class="strength-label" id="strength-label"></span>
@@ -106,9 +105,8 @@
       <div class="pw-wrap">
         <input type="password" id="confirmar" name="confirmar"
                placeholder="Repita a senha"
-               required autocomplete="new-password"
-               oninput="checkMatch()">
-        <button type="button" class="pw-toggle" onclick="togglePw('confirmar', this)" aria-label="Mostrar senha">{{ layout.icon("eye", 18, "icon-show") }}{{ layout.icon("eye-off", 18, "icon-hide") }}</button>
+               required autocomplete="new-password">
+        <button type="button" class="pw-toggle" data-pw-target="confirmar" aria-label="Mostrar senha">{{ layout.icon("eye", 18, "icon-show") }}{{ layout.icon("eye-off", 18, "icon-hide") }}</button>
       </div>
       <span class="match-hint" id="match-hint"></span>
     </div>
@@ -119,7 +117,7 @@
   <p class="note">Esta senha será usada para acessar a plataforma em qualquer dispositivo.</p>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
 document.getElementById('setup-form').addEventListener('submit', function(e) {
   const senha    = document.getElementById('senha').value;
   const confirmar = document.getElementById('confirmar').value;
@@ -181,6 +179,12 @@ function checkMatch() {
     hint.className = 'match-hint match-err';
   }
 }
+
+// Eventos (sem handlers inline: a CSP bloqueia onclick/oninput).
+document.querySelectorAll('[data-pw-target]').forEach(btn =>
+  btn.addEventListener('click', () => togglePw(btn.dataset.pwTarget, btn)));
+document.getElementById('senha').addEventListener('input', function () { updateStrength(this.value); checkMatch(); });
+document.getElementById('confirmar').addEventListener('input', checkMatch);
 </script>
 
 </body>

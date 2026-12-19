@@ -43,7 +43,7 @@ def _upload_payload(**extra):
 
 def _login_as_admin(client):
     key = config.get_admin_key()
-    resp = client.get(f"/admin/entrar?key={key}")
+    resp = client.post("/admin/entrar", data={"key": key})
     assert resp.status_code in (302, 303)
 
 

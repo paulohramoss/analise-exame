@@ -2395,8 +2395,8 @@ def analyze_exam_from_bytes(
                 posthog_distinct_id,
             )
             result["usage"] = screening_usage + result["usage"]
-            _store_cached_analysis(cache_key, result)
-            return result
+            # Mesma etapa final do caminho estruturado: raciocínio, tradução e cache.
+            return _finish(result)
         if visual_type and visual_type != "geral":
             exam_type = visual_type
             logger.debug("Tipo de exame detectado visualmente: %s", exam_type)

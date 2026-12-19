@@ -180,7 +180,7 @@ FAKE_RESULT = {
 def _login_as_admin(client):
     from web import config
 
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
 
 def test_analise_premium_de_pdf(client, monkeypatch):

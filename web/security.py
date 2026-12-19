@@ -27,8 +27,10 @@ logger = logging.getLogger(__name__)
 PREMIUM_COOKIE = "threehealth_premium"
 PREMIUM_SALT = "premium-access-v1"
 ADMIN_COOKIE = "threehealth_admin"
-ADMIN_SALT = "admin-access-v1"
-ADMIN_COOKIE_MAX_AGE = 30 * 24 * 3600
+ADMIN_SALT = "admin-access-v2"
+# Sessão admin curta: o cookie não fica no banco, então a validade é a principal
+# defesa se ele vazar. Trocar a ADMIN_KEY revoga todos na hora (ver _admin_key_fingerprint).
+ADMIN_COOKIE_MAX_AGE = int(os.environ.get("ADMIN_COOKIE_MAX_AGE", str(12 * 3600)))
 SETUP_SALT = "password-setup-v1"
 SETUP_TOKEN_MAX_AGE = 24 * 3600
 CHECKOUT_COOKIE = "threehealth_checkout"
@@ -283,16 +285,30 @@ def with_checkout_owner(resp, payment_id: str):
 
 # ── Admin, acesso local e premium ─────────────────────────────────────────────
 
+def _admin_key_fingerprint(admin_key: str) -> str:
+    """Impressão digital da ADMIN_KEY embutida no cookie: trocar a chave revoga
+    todos os cookies admin emitidos com a anterior (sem estado no servidor)."""
+    return hmac.new(admin_key.encode("utf-8"), b"admin-session", hashlib.sha256).hexdigest()[:32]
+
+
+def start_admin_session(resp, admin_key: str):
+    token = serializer().dumps({"admin": True, "kf": _admin_key_fingerprint(admin_key)}, salt=ADMIN_SALT)
+    return set_signed_cookie(resp, ADMIN_COOKIE, token, ADMIN_COOKIE_MAX_AGE)
+
+
 def is_admin(req) -> bool:
     """Verifica cookie de acesso admin (para testes internos)."""
     token = req.cookies.get(ADMIN_COOKIE)
     if not token:
         return False
     try:
-        serializer().loads(token, salt=ADMIN_SALT, max_age=ADMIN_COOKIE_MAX_AGE)
-        return True
+        data = serializer().loads(token, salt=ADMIN_SALT, max_age=ADMIN_COOKIE_MAX_AGE)
     except (BadSignature, SignatureExpired):
         return False
+    admin_key = config.get_admin_key()
+    if not admin_key or not isinstance(data, dict):
+        return False
+    return hmac.compare_digest(str(data.get("kf", "")), _admin_key_fingerprint(admin_key))
 
 
 def is_local_dev_request(req) -> bool:

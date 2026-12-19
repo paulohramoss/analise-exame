@@ -287,7 +287,7 @@ def test_rota_salva_como_us(client, monkeypatch):
     monkeypatch.setattr(analyzer, "analyze_exam_from_bytes", analyze)
     salvar = MagicMock(return_value="laudo-1")
     monkeypatch.setattr(db, "salvar_analise_com_imagens", salvar)
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
     resp = client.post("/analyze", data={"exam_image": (io.BytesIO(b"img"), "us.jpg"),
                                          "privacy_consent": "accepted", "exam_category": "folicular"},
@@ -366,3 +366,17 @@ def test_casos_foliculares_tem_valores_esperados():
     assert len(casos) >= 2
     for caso in casos:
         assert caso["exam_category"] == "folicular" and caso["expected_values"], caso["id"]
+
+
+def test_desvio_para_foliculos_passa_pela_etapa_final(monkeypatch):
+    """Regressão do merge: o desvio pela detecção visual pulava a tradução e o raciocínio."""
+    monkeypatch.setattr(analyzer, "_make_gemini_client", lambda *a, **k: object())
+    monkeypatch.setattr(analyzer, "detect_exam_type_from_image", lambda *a, **k: "pelve_feminina")
+    monkeypatch.setattr(analyzer, "_analyze_structured_exam", MagicMock(return_value={
+        "exam_type": "folicular", "analysis": "## 1. x", "usage": []}))
+    traduzir = MagicMock()
+    monkeypatch.setattr(analyzer, "_translate_result", traduzir)
+
+    result = analyzer.analyze_exam_from_bytes([(b"img-us-en", "image/png")], "captura.png", "chave", laudo_idioma="en")
+
+    assert traduzir.called and result["exam_type"] == "folicular" and result["idioma"] == "pt-BR"

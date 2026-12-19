@@ -251,7 +251,7 @@ def test_prontuario_requer_login(client):
 
 def _login_admin(client, monkeypatch, cliente_id="cliente-admin"):
     monkeypatch.setattr(accounts, "admin_cliente_id", lambda: cliente_id)
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
 
 def test_admin_cadastra_e_ve_os_proprios_pacientes(client, fake_prontuario, monkeypatch):

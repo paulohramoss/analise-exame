@@ -23,7 +23,7 @@ from web import presentation, security
 
 def _login_as_admin(client):
     key = config.get_admin_key()
-    resp = client.get(f"/admin/entrar?key={key}")
+    resp = client.post("/admin/entrar", data={"key": key})
     assert resp.status_code in (302, 303)
 
 
@@ -134,10 +134,23 @@ def test_acesso_verificar_without_smtp_does_not_grant_access(client, monkeypatch
 # ── /premium/logout ───────────────────────────────────────────────────────────
 
 def test_premium_logout_removes_cookie_and_redirects_to_login(client):
-    resp = client.get("/premium/logout")
+    resp = client.post("/premium/logout")
     assert resp.status_code == 302
     assert "/login" in resp.headers["Location"]
     assert security.PREMIUM_COOKIE in resp.headers.get("Set-Cookie", "")
+
+
+def test_premium_logout_por_get_nao_desloga(client):
+    """Um link ou <img> de outro site (GET) não encerra a sessão: só mostra o botão."""
+    resp = client.get("/premium/logout")
+    assert resp.status_code == 200
+    assert security.PREMIUM_COOKIE not in resp.headers.get("Set-Cookie", "")
+    assert 'method="POST"' in resp.get_data(as_text=True)
+
+
+def test_premium_logout_de_outro_site_e_recusado(client):
+    resp = client.post("/premium/logout", headers={"Origin": "https://atacante.example"})
+    assert resp.status_code == 403
 
 
 # ── /login/definir-senha ──────────────────────────────────────────────────────

@@ -69,7 +69,7 @@
 
     <div class="lab-results-head">
         <h3 class="lab-dash-title">{{ 'Results by panel' if en else 'Resultados por painel' }}</h3>
-        <label class="lab-filter"><input type="checkbox" class="lab-only-altered" onchange="this.closest('.lab-dash').classList.toggle('only-altered', this.checked)"> {{ 'Only abnormal and to double-check' if en else 'Só alterados e a conferir' }}</label>
+        <label class="lab-filter"><input type="checkbox" class="lab-only-altered" data-toggle-class="only-altered" data-toggle-target=".lab-dash"> {{ 'Only abnormal and to double-check' if en else 'Só alterados e a conferir' }}</label>
     </div>
     {% if en %}
     <div class="lab-legend"><span><i class="sw-ok"></i> within range</span><span><i class="sw-low"></i> low</span><span><i class="sw-high"></i> high</span><span><i class="sw-band"></i> report reference range</span></div>
@@ -102,7 +102,7 @@
     </details>
     {% endfor %}
 </section>
-<script>
+<script nonce="{{ csp_nonce() }}">
     (function () {
         // Painéis recolhidos abrem ao clicar no chip e na impressão (o PDF leva tudo).
         document.querySelectorAll('.lab-chip[href^="#painel-"]').forEach(function (chip) {

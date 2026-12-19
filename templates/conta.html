@@ -192,7 +192,7 @@
                 <p class="card-description">A exclusão é <strong>definitiva</strong>: apaga o cadastro, todos os laudos (com imagens, feedbacks e validações), os prontuários dos pacientes, as sessões e o histórico de acessos, e encerra o acesso ao plano.</p>
                 <p class="card-description">Os registros de cobrança são mantidos, sem vínculo com o cadastro, porque a lei exige a guarda de documentos fiscais (LGPD, art. 16, I). Baixe seus dados antes, se quiser guardar os laudos.</p>
                 <form class="delete-form" method="POST" action="/conta/excluir"
-                      onsubmit="return confirm('Excluir a conta e todos os laudos? Esta ação não pode ser desfeita.');">
+                      data-confirm="Excluir a conta e todos os laudos? Esta ação não pode ser desfeita.">
                     {% if backup and not backup.copia_em_dia %}
                     <div class="backup-warning" role="alert">
                         <strong>{{ layout.icon("alert-triangle", 16) }} Os prontuários dos seus pacientes serão apagados.</strong>

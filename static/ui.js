@@ -89,6 +89,56 @@
         });
     }
 
+    /*
+     * Comportamentos declarativos (data-*) no lugar de onclick/onsubmit inline,
+     * que a Content-Security-Policy (script-src com nonce) bloqueia:
+     *   <form data-confirm="Excluir?">        pede confirmação antes de enviar
+     *   <button data-confirm="...">           idem, no clique
+     *   <form data-busy-text="Gerando…">      desativa o botão e troca o texto ao enviar
+     *   <select data-autosubmit [data-clear="a,b"]>  envia o form ao mudar (limpando campos)
+     *   <button data-print>                   window.print()
+     *   <input type=checkbox data-toggle-class="classe" data-toggle-target=".seletor">
+     */
+    document.addEventListener('submit', event => {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+            event.preventDefault();
+            return;
+        }
+        if (form.dataset.busyText) {
+            const button = form.querySelector('button');
+            if (button) {
+                // Depois do envio: desativar antes cancelaria o próprio submit em alguns navegadores.
+                setTimeout(() => { button.disabled = true; button.textContent = form.dataset.busyText; }, 0);
+            }
+        }
+    });
+
+    document.addEventListener('click', event => {
+        const confirmer = event.target.closest('button[data-confirm], a[data-confirm]');
+        if (confirmer && !window.confirm(confirmer.dataset.confirm)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
+        if (event.target.closest('[data-print]')) window.print();
+    });
+
+    document.addEventListener('change', event => {
+        const el = event.target;
+        if (el.matches('select[data-autosubmit]') && el.form) {
+            (el.dataset.clear || '').split(',').map(s => s.trim()).filter(Boolean).forEach(name => {
+                if (el.form.elements[name]) el.form.elements[name].value = '';
+            });
+            el.form.submit();
+        }
+        if (el.matches('input[data-toggle-class]')) {
+            const target = el.closest(el.dataset.toggleTarget || 'body');
+            if (target) target.classList.toggle(el.dataset.toggleClass, el.checked);
+        }
+    });
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', rememberChoices);
     } else {

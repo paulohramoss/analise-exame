@@ -134,7 +134,7 @@
                                 <button type="submit" class="btn-ghost btn-small">{{ 'Reabrir' if m.concluida_em else 'Marcar como cumprida' }}</button>
                             </form>
                             {% endif %}
-                            <form method="POST" action="{{ url_for('pacientes.alterar_meta', paciente_id=paciente.id, meta_id=m.id, acao='excluir') }}" onsubmit="return confirm('Excluir esta meta?')">
+                            <form method="POST" action="{{ url_for('pacientes.alterar_meta', paciente_id=paciente.id, meta_id=m.id, acao='excluir') }}" data-confirm="Excluir esta meta?">
                                 <button type="submit" class="btn-ghost btn-small">Excluir</button>
                             </form>
                         </div>
@@ -221,7 +221,7 @@
                         exames laboratoriais — com os tratamentos e a evolução registrados. O parecer fica salvo na linha do tempo.</p>
                     {% if exames_correlacionaveis >= 2 %}
                     <form method="POST" action="{{ url_for('pacientes.correlacionar', paciente_id=paciente.id) }}"
-                          onsubmit="const b = this.querySelector('button'); b.disabled = true; b.textContent = 'Gerando a correlação…';">
+                          data-busy-text="Gerando a correlação…">
                         <label class="inline-select" for="corr_laudo_idioma">Idioma do parecer
                             <select name="laudo_idioma" id="corr_laudo_idioma" data-remember="laudo_idioma">
                                 <option value="pt-BR" selected>Português (Brasil)</option>
@@ -332,7 +332,7 @@
                     <h2>Excluir paciente</h2>
                     <p class="card-description">Apaga o cadastro, os tratamentos e as evoluções. Os laudos continuam no histórico, sem o vínculo com o paciente.</p>
                     <form class="pt-form" method="POST" action="{{ url_for('pacientes.excluir', paciente_id=paciente.id) }}"
-                          onsubmit="return confirm('Excluir este paciente e todo o prontuário? Esta ação não pode ser desfeita.');">
+                          data-confirm="Excluir este paciente e todo o prontuário? Esta ação não pode ser desfeita.">
                         <div class="pt-field">
                             <label for="confirmacao">Digite EXCLUIR para confirmar</label>
                             <input type="text" id="confirmacao" name="confirmacao" required autocomplete="off" placeholder="EXCLUIR">

@@ -67,7 +67,7 @@
   </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
 document.getElementById('login-form').addEventListener('submit', function() {
   const btn = document.getElementById('btn-login');
   btn.disabled = true;

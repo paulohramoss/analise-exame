@@ -73,10 +73,10 @@
             {% if relatorio %}
             <div class="actions">
                 <form method="POST" action="{{ url_for('laudos.gerar_relatorio_paciente', analise_id=analysis_id) }}"
-                      onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Gerando…';">
+                      data-busy-text="Gerando…">
                     <button type="submit" class="btn-secondary btn-small">Gerar de novo</button>
                 </form>
-                <button type="button" class="btn-primary btn-small" onclick="window.print()">{{ layout.icon("printer", 16) }} Imprimir / salvar PDF</button>
+                <button type="button" class="btn-primary btn-small" data-print>{{ layout.icon("printer", 16) }} Imprimir / salvar PDF</button>
             </div>
             {% endif %}
         </div>
@@ -127,7 +127,7 @@
                 Nome e CPF do paciente não são enviados à IA.
             </p>
             <form method="POST" action="{{ url_for('laudos.gerar_relatorio_paciente', analise_id=analysis_id) }}"
-                  onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Gerando… (até 1 minuto)';">
+                  data-busy-text="Gerando… (até 1 minuto)">
                 <button type="submit" class="btn-primary">Gerar relatório</button>
             </form>
         </div>

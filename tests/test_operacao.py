@@ -84,7 +84,7 @@ def test_painel_admin_mostra_falhas(client):
     ai_monitor.registrar("json_invalido", "x")
     from web import config
 
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
     html = client.get("/admin/custos").get_data(as_text=True)
     assert "Falhas de IA hoje" in html and "resposta da IA sem JSON válido" in html
 

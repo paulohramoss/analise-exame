@@ -57,7 +57,7 @@ def test_identifiers_never_reach_the_ai_or_the_database(client, monkeypatch):
     monkeypatch.setattr(analyzer, "analyze_exam_from_bytes", analyze)
     salvar = MagicMock(return_value="analise-1")
     monkeypatch.setattr(db, "salvar_analise_com_imagens", salvar)
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
     client.post(
         "/analyze",
@@ -82,7 +82,7 @@ def _post_premium_analysis(client, monkeypatch, analise_id):
     monkeypatch.setattr(analyzer, "analyze_exam_from_bytes", MagicMock(return_value=dict(FAKE_RESULT)))
     monkeypatch.setattr(db, "salvar_analise_com_imagens", MagicMock(return_value=analise_id))
     monkeypatch.setattr(db, "is_configured", lambda: True)
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
     return client.post(
         "/analyze",
         data={"exam_images": (io.BytesIO(b"fake"), "joelho.jpg"), "privacy_consent": "accepted"},
@@ -232,7 +232,7 @@ def test_fallback_alert_fires_once_per_day(monkeypatch, caplog):
 
 def test_admin_costs_page_is_admin_only(client):
     assert client.get("/admin/custos").status_code == 403
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
     resp = client.get("/admin/custos?dias=7")
     assert resp.status_code == 200
     assert "Custos e qualidade" in resp.get_data(as_text=True)
@@ -327,7 +327,7 @@ def test_shared_markdown_renderer_escapes_and_structures():
 _FEEDBACK_HARNESS = """
 const fs = require('fs');
 const html = fs.readFileSync(process.argv[1], 'utf8');
-const scripts = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)].map(m => m[1]);
+const scripts = [...html.matchAll(/<script(?: nonce="[^"]*")?>([\\s\\S]*?)<\\/script>/g)].map(m => m[1]);
 const pageScript = scripts[scripts.length - 1];
 
 const listeners = {};
@@ -346,6 +346,7 @@ const partial = el('btn-partial', { dataset: { feedback: 'partial' } });
 global.document = {
   getElementById: id => nodes[id] || (nodes[id] = el(id, { textContent: data[id] || '' })),
   querySelectorAll: sel => (sel === '[data-feedback]' ? [partial] : []),
+  querySelector: () => null,
 };
 global.renderLaudoInto = () => {};
 global.initExamFindings = () => Promise.resolve();

@@ -158,7 +158,7 @@
         const refs = Number(exam.references_used || 0);
         if (lang === 'en') {
             return [
-                { label: 'Region', value: exam.exam_type || '—' },
+                { label: /follicle|transvaginal/i.test(exam.exam_type || '') ? 'Exam' : 'Region', value: exam.exam_type || '—' },
                 { label: 'Images analyzed', value: String(exam.num_images || 1) },
                 { label: 'References used', value: refs > 0 ? `${refs} ${refs === 1 ? 'image' : 'images'}` : 'None' },
                 { label: 'AI analysis', value: 'Proprietary software' },

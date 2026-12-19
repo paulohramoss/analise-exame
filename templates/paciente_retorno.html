@@ -8,7 +8,7 @@
     {{ layout.head_assets() }}
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
     <link rel="stylesheet" href="{{ static_url('prontuario.css') }}">
-    <script src="{{ static_url('laudo-ui.js') }}"></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('laudo-ui.js') }}"></script>
 </head>
 <body>
     {% call layout.site_header() %}
@@ -41,7 +41,7 @@
             {% if tipos|length > 1 %}
             <div class="pt-field">
                 <label for="cmp-tipo">Tipo de exame</label>
-                <select id="cmp-tipo" name="tipo" onchange="this.form.antes.value='';this.form.depois.value='';this.form.submit()">
+                <select id="cmp-tipo" name="tipo" data-autosubmit data-clear="antes,depois">
                     {% for t in tipos %}<option value="{{ t }}" {% if t == tipo %}selected{% endif %}>{{ t|exam_label }}</option>{% endfor %}
                 </select>
             </div>
@@ -134,7 +134,7 @@
     </main>
 
     {{ layout.site_footer() }}
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         document.querySelectorAll('.cmp-md').forEach(el => { if (window.renderLaudoInto) renderLaudoInto(el, el.textContent); });
         const onlyChanged = document.getElementById('cmp-only-changed');
         if (onlyChanged) {
