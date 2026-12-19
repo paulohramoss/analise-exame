@@ -183,7 +183,7 @@ def run_analysis_job(
     cost_scopes: [(scope, cap_usd), ...] pré-calculados no processo web.
     persist: kwargs extras para db.salvar_analise (ip_address, user_agent,
         cliente_id, responsavel, descricao_usuario, modalidade, sessao_id).
-    exam_category: "imagem", "dinamometria" ou "laboratorial" (padrão para jobs
+    exam_category: "imagem", "dinamometria", "laboratorial" ou "folicular" (padrão para jobs
         enfileirados antes de existir o campo).
     display_extra: dados só de exibição (ex.: miniaturas em base64, nome do
         responsável) que a rota "resultado" precisa mas que o job não usa —

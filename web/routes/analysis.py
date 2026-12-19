@@ -40,7 +40,7 @@ class _AnalysisInput:
     user_description: str
     analysis_description: str  # descrição + contexto extraído do DICOM
     display_images: list[dict] = field(default_factory=list)
-    exam_category: str = "imagem"  # imagem | dinamometria | laboratorial
+    exam_category: str = "imagem"  # imagem | dinamometria | laboratorial | folicular
 
     @classmethod
     def from_uploads(cls, upload_items: list[dict], user_description: str) -> "_AnalysisInput":
@@ -88,7 +88,7 @@ class _AnalysisInput:
         }
 
 
-_CATEGORY_MODALITY = {"dinamometria": "Dinamometria", "laboratorial": "Laboratorial"}
+_CATEGORY_MODALITY = {"dinamometria": "Dinamometria", "laboratorial": "Laboratorial", "folicular": "US"}
 
 
 def _save_uploads(files, limit: int | None = None) -> list[dict]:

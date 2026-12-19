@@ -16,6 +16,7 @@ O **MedAI Analyzer** (plataforma Three Health) analisa imagens de exames ortopé
 
 - Upload de PNG, JPG, WEBP, GIF e **DICOM** (`.dcm`, convertido e com metadados anonimizados)
 - **Dinamometria** (isocinética, isométrica portátil e plataforma de força) e **exames laboratoriais** (sangue e bioquímica): a IA lê os valores do relatório e o sistema calcula déficits, índices de simetria, relações agonista/antagonista e resultados fora da faixa do próprio laudo
+- **US transvaginal — controle de folículos**: a IA lê as medidas do caliper na tela do aparelho (D1, D2, D3) ou do laudo e o sistema calcula diâmetro médio, volume (elipsoide, D1 × D2 × D3 × 0,523), contagem de folículos antrais por ovário, volume ovariano e confere os valores com os do aparelho. O sistema não mede na imagem. Um US pélvico enviado como "imagem" é reconhecido pela detecção visual e segue por esse módulo
 - **Correlação no prontuário**: parecer que cruza imagem, dinamometria, exames de sangue, tratamentos e evolução de um paciente
 - Upload de **PDF**: cada página vira imagem para a análise (filmes exportados ou laudos anteriores) e o texto entra como contexto clínico; nome, CPF, prontuário e demais identificadores saem do texto e são tarjados de preto na imagem da página
 - Detecção da região anatômica pela descrição/nome do arquivo e, se preciso, pela própria imagem

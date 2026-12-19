@@ -14,7 +14,7 @@ from core import professional_register as registro
 
 logger = logging.getLogger(__name__)
 
-TERMO_VERSAO = "2026-11"
+TERMO_VERSAO = "2026-12"
 
 
 def _tem_conta() -> bool:

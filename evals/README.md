@@ -30,6 +30,30 @@ O resumo da execução traz a **sensibilidade para sinais de alerta**.
 
 A nota mede o que é objetivo. Não substitui a leitura de um especialista.
 
+### Controle folicular (US transvaginal)
+
+Casos com `"exam_category": "folicular"` são pontuados por outro perfil, porque o
+laudo é outro (seções 1–6, alertas como linhas `[ALERTA]` na seção 3) e o que mais
+importa são os números calculados:
+
+| Peso | Métrica |
+|------|---------|
+| 35% | **valores calculados** (`expected_values`, tolerância 0,05) |
+| 15% | achados esperados presentes |
+| 15% | sinais de alerta esperados presentes |
+| 10% | seções do laudo presentes (1 a 6) |
+| 10% | exame tratado como `folicular` |
+| 10% | nenhum achado proibido na impressão |
+| 5% | rótulos de evidência |
+
+`expected_values` usa caminhos em `result["structured"]` (ex.:
+`"maior_foliculo.media_mm": 20.8`, `"cfa.esquerdo.total": 5`; um caminho que passa
+por lista vira lista, na ordem do laudo: `"foliculos.media_mm": [20.8]`). **Um valor
+errado reprova o caso**, como um alerta perdido. `form_category` diz o que o
+formulário mandaria; sem ele, o caso passa pela detecção automática (nome do
+arquivo, descrição e, se der "imagem", a detecção visual). Os dois casos
+`folicular-*.json` usam o mesmo quadro de aparelho, em `evals/images/` (fora do git).
+
 ## Rodando
 
 ```bash

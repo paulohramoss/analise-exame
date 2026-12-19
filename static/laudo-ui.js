@@ -146,7 +146,7 @@
         exam = exam || {};
         const refs = Number(exam.references_used || 0);
         return [
-            { label: 'Região', value: exam.exam_type || '—' },
+            { label: /folicular|transvaginal/i.test(exam.exam_type || '') ? 'Exame' : 'Região', value: exam.exam_type || '—' },
             { label: 'Imagens analisadas', value: String(exam.num_images || 1) },
             { label: 'Referências usadas', value: refs > 0 ? `${refs} ${refs === 1 ? 'imagem' : 'imagens'}` : 'Sem referência' },
             { label: 'Análise por IA', value: 'Software próprio' },

@@ -144,6 +144,9 @@ body { font-family: 'Nunito', Arial, sans-serif; font-size: 12.5px; color: var(-
         const responsibleDetails = [responsible.role, responsible.register, responsible.organization].filter(Boolean).join(' · ');
         const images = (opts.images || []).filter(img => img && img.src);
         const meta = (opts.meta || []).filter(m => m && m.value);
+        // Controle folicular não é exame musculoesquelético: o subtítulo segue o tipo do exame.
+        const isFollicular = meta.some(m => /folicular|transvaginal/i.test(m.value));
+        const subtitle = isFollicular ? 'Ginecologia · Ultrassonografia transvaginal' : 'Ortopedia · Sistema musculoesquelético';
 
         const identItems = [
             `<div class="ident-wide"><span class="label">Responsável pela análise</span>
@@ -199,7 +202,7 @@ body { font-family: 'Nunito', Arial, sans-serif; font-size: 12.5px; color: var(-
         </div>
         <div class="doc-title-block">
             <div class="doc-title">Análise de apoio por inteligência artificial</div>
-            <div class="doc-subtitle">Ortopedia · Sistema musculoesquelético</div>
+            <div class="doc-subtitle">${esc(subtitle)}</div>
         </div>
     </header>
 

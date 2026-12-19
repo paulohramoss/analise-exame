@@ -137,6 +137,11 @@ Migration `2026-11-14-perfil-profissional-termo-erros-ia.sql`.
   do próprio laudo) são calculados em código e gravados em `analises.dados_estruturados`
   (migration `2026-10-31-tipos-de-exame.sql`). O tipo vem do formulário ou é detectado
   pelo nome do arquivo, pela descrição e pelo texto do PDF (`analyzer.detect_exam_category`).
+- Controle folicular (`core/follicles.py`, `tipo_exame = 'folicular'`): a IA transcreve as
+  medidas de folículos, ovários e endométrio da tela do US ou do laudo; diâmetro médio,
+  volume, CFA, volume ovariano e a conferência com o aparelho são calculados em código e
+  gravados em `analises.dados_estruturados` (mesma coluna, sem migration nova). Também entra
+  aqui um exame "imagem" que a detecção visual classifica como `pelve_feminina`.
 - Correlação (`/pacientes/<id>/correlacionar`): parecer sobre os laudos do paciente,
   tratamentos e evolução, salvo como uma análise `tipo_exame = 'correlacao'` vinculada ao
   paciente. Nome e CPF não entram no pedido à IA; notas de evolução passam por

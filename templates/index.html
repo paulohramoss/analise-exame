@@ -344,7 +344,8 @@
         <div class="card upload-card">
             <h2>Enviar exame para análise</h2>
             <p class="card-description">
-                Envie exames de imagem (RM, raio-X, TC), relatórios de dinamometria ou exames de sangue.
+                Envie exames de imagem (RM, raio-X, TC), relatórios de dinamometria, exames de sangue
+                ou ultrassonografia transvaginal para controle de folículos.
                 Nos exames de imagem, a IA compara o exame com referências anatômicas normais
                 e gera um laudo musculoesquelético estruturado.
             </p>
@@ -419,8 +420,10 @@
                                 <option value="imagem">Exame de imagem (RM, raio-X, TC, ultrassom)</option>
                                 <option value="dinamometria">Dinamometria (isocinética, isométrica ou plataforma de força)</option>
                                 <option value="laboratorial">Exames de sangue e bioquímicos</option>
+                                <option value="folicular">US transvaginal — controle de folículos</option>
                             </select>
                             <small>Dinamometria e exames laboratoriais: envie o relatório em PDF ou uma foto legível. Os valores são lidos do relatório e os cálculos (déficits, relações, faixas de referência) são feitos pelo sistema.</small>
+                            <small>Controle de folículos: envie os quadros do ultrassom com as medidas do caliper na tela (D1, D2) ou o laudo. O sistema calcula diâmetro médio, volume, contagem de folículos antrais e volume ovariano; ele não mede na imagem.</small>
                         </div>
                     </div>
                 </section>
@@ -591,7 +594,7 @@
                 <div class="step">
                     <div class="step-icon icon-badge">{{ layout.icon("upload", 24) }}</div>
                     <h3>1. Upload</h3>
-                    <p>Envie uma ou mais imagens do exame ortopédico (RM, Raio-X ou TC) — diferentes planos e incidências</p>
+                    <p>Envie uma ou mais imagens do exame ortopédico (RM, Raio-X ou TC) — diferentes planos e incidências. No controle de folículos, os quadros do ultrassom com as medidas na tela</p>
                 </div>
                 <div class="step">
                     <div class="step-icon icon-badge">{{ layout.icon("search", 24) }}</div>
@@ -606,7 +609,7 @@
                 <div class="step">
                     <div class="step-icon icon-badge">{{ layout.icon("file-text", 24) }}</div>
                     <h3>4. Laudo PDF</h3>
-                    <p>Laudo ortopédico estruturado com achados, classificações e sugestões de conduta — disponível para download em PDF</p>
+                    <p>Laudo estruturado com achados, classificações e sugestões de conduta (no controle de folículos, com os cálculos feitos pelo sistema) — disponível para download em PDF</p>
                 </div>
             </div>
         </div>
@@ -823,7 +826,7 @@
         function checkResponsibleRegister() {
             const role = document.getElementById('responsible_role').value;
             const reg = document.getElementById('responsible_register').value.trim().toUpperCase();
-            const crmRoles = ['Médico', 'Radiologista', 'Ortopedista', 'Laudista'];
+            const crmRoles = ['Médico', 'Radiologista', 'Ortopedista', 'Ginecologista', 'Laudista'];
             if (!role || role === 'Estudante da área da saúde') return '';
             if (!reg) {
                 return role === 'Fisioterapeuta'

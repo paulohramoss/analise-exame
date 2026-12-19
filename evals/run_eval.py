@@ -43,6 +43,18 @@ def load_cases(cases_dir: Path, only: str | None = None) -> list[dict]:
     return cases
 
 
+def _form_category(case: dict) -> str:
+    """O que o formulário mandaria: "form_category" do caso, ou "auto" (padrão) — como a rota,
+    detecta pelo nome do arquivo e pela descrição; se der "imagem", a detecção visual
+    ainda pode mandar um US pélvico para o controle folicular."""
+    from core import analyzer
+
+    chosen = case.get("form_category", "auto")
+    if chosen in analyzer.EXAM_CATEGORIES:
+        return chosen
+    return analyzer.detect_exam_category(Path(case["images"][0]).name, case.get("description", ""))
+
+
 def run_case(case: dict) -> dict:
     from core import analyzer
 
@@ -59,10 +71,12 @@ def run_case(case: dict) -> dict:
         user_description=case.get("description", ""),
         model_name=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
         anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
+        exam_category=_form_category(case),
     )
     return {
         "report": result["analysis"],
         "exam_type": result["exam_type"],
+        "structured": result.get("structured"),
         "model_used": result["model_used"],
         "seconds": round(time.time() - t0, 1),
         "usage": result.get("usage", []),
@@ -100,7 +114,7 @@ def main() -> int:
         if previous:
             if case_id not in previous["cases"]:
                 continue
-            output = {k: previous["cases"][case_id][k] for k in ("report", "exam_type", "model_used")}
+            output = {k: previous["cases"][case_id].get(k) for k in ("report", "exam_type", "model_used", "structured")}
         else:
             missing = [rel for rel in case["images"] if not (EVALS_DIR / rel).exists()]
             if missing:
@@ -108,13 +122,14 @@ def main() -> int:
                 continue
             print(f"[rodando] {case_id}…", flush=True)
             output = run_case(case)
-        score = scoring.score_report(output["report"], output["exam_type"], case)
+        score = scoring.score_report(output["report"], output["exam_type"], case, output.get("structured"))
         run["cases"][case_id] = {**output, **score}
         status = "ok " if score["passed"] else "FALHOU"
         print(f"[{status}] {case_id}: {score['score']:.2f}  faltando={score['missing_findings']}  "
               f"proibidos={score['forbidden_in_impression']}"
               + (f"  ALERTA PERDIDO={score['missed_red_flags']}" if score["missed_red_flags"] else "")
-              + ("  alerta-a-mais" if score["false_alarm"] else ""))
+              + ("  alerta-a-mais" if score["false_alarm"] else "")
+              + (f"  VALORES ERRADOS={score['wrong_values']}" if score["wrong_values"] else ""))
 
     if not run["cases"]:
         print("Nenhum caso executado.", file=sys.stderr)

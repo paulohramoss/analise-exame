@@ -25,7 +25,7 @@ _UNAVAILABLE = (
 )
 _DUPLICATED = "Já existe um paciente com este CPF no seu cadastro."
 # Laudos que não pedem plano de reabilitação (ver core/analyzer.build_analysis_prompt).
-_SEM_PLANO = {"correlacao", "dinamometria", "laboratorial"}
+_SEM_PLANO = {"correlacao", "dinamometria", "laboratorial", "folicular"}
 
 
 def _professional_id() -> str | None:

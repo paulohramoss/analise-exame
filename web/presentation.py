@@ -8,7 +8,7 @@ from core import annotations, lab_tests
 from core.analyzer import pretty_model_name
 from web import config, security
 
-STRUCTURED_EXAM_TYPES = {"dinamometria", "laboratorial", "correlacao"}
+STRUCTURED_EXAM_TYPES = {"dinamometria", "laboratorial", "folicular", "correlacao"}
 
 _EXAM_LABELS = {
     "joelho": "Joelho",
@@ -21,6 +21,7 @@ _EXAM_LABELS = {
     "geral": "Região Ortopédica",
     "dinamometria": "Dinamometria",
     "laboratorial": "Exames Laboratoriais",
+    "folicular": "US Transvaginal — Controle Folicular",
     "correlacao": "Correlação de Exames",
 }
 
@@ -187,7 +188,8 @@ def result_view(result: dict) -> dict:
     """Campos comuns de um resultado de análise para a resposta (JSON ou template)."""
     return {
         "analysis": result["analysis"],
-        "exam_type": result["exam_type"].replace("_", " ").title(),
+        # Mesmo rótulo do laudo salvo ("US Transvaginal — Controle Folicular", "Pé e Tornozelo").
+        "exam_type": format_exam_label(result["exam_type"]),
         "references_used": result["references_used"],
         "model_used": result["model_used"],
         "consensus": build_consensus_info(result["model_used"], result["analysis"]),

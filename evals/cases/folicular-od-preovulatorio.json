@@ -1,0 +1,23 @@
+{
+  "id": "folicular-od-preovulatorio",
+  "images": ["images/folicular-od-preovulatorio.png"],
+  "description": "",
+  "exam_category": "folicular",
+  "expected_region": "folicular",
+  "expected_values": {
+    "foliculos.media_mm": [20.8],
+    "foliculos.ovario": ["direito"],
+    "maior_foliculo.media_mm": 20.8,
+    "maior_foliculo.volume_cm3": 3.788,
+    "foliculos_18mm_ou_mais": 1
+  },
+  "expected_findings": [
+    ["pre ovulatorio", "preovulatorio", "pre-ovulatorio", "foliculo dominante"]
+  ],
+  "forbidden_findings": [
+    ["cisto folicular", "formacao cistica", "cisto ovariano"]
+  ],
+  "expected_red_flags": [],
+  "pass_score": 0.7,
+  "notes": "Quadro do aparelho, sem descrição: mede a detecção visual (US pélvico enviado como imagem deve ir para o controle folicular) e a leitura da caixa de medidas 'Rt Fol 1-D1 24.2mm, D2 17.3mm, Avg 20.8mm, Vol 3.788cm³'. A imagem fica em evals/images/ (fora do git); não tem identificação da paciente."
+}

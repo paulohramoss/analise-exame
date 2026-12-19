@@ -22,7 +22,7 @@ from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
 
-from core import annotations, dynamometry, lab_tests, pubmed
+from core import annotations, dynamometry, follicles, lab_tests, pubmed
 from core.env import configured
 from core.ttl_cache import TTLCache
 
@@ -752,6 +752,8 @@ def detect_exam_type_from_image(
         "- pe_tornozelo: calcâneo, tálus, tíbia distal, metatarsos, tornozelo\n"
         "- mao_punho: carpo, metacarpos, falanges, rádio distal\n"
         "- cotovelo: úmero distal, rádio proximal, ulna proximal, olécrano\n"
+        "- pelve_feminina: ultrassom transvaginal ou pélvico — ovário com folículos (imagens arredondadas "
+        "anecoicas), útero, endométrio; caixa de medidas como \"Fol\", \"Ov\" ou \"Endo\"\n"
         "- geral: use somente se for impossível identificar a região\n\n"
         "Responda APENAS com uma das palavras-chave acima (ex: joelho), sem mais nenhum texto."
     )
@@ -770,7 +772,8 @@ def detect_exam_type_from_image(
             posthog_distinct_id=posthog_distinct_id,
         )
         result = response.text.strip().lower()
-        valid_types = {"joelho", "coluna", "ombro", "quadril", "pe_tornozelo", "mao_punho", "cotovelo", "geral"}
+        valid_types = {"joelho", "coluna", "ombro", "quadril", "pe_tornozelo", "mao_punho", "cotovelo",
+                       "pelve_feminina", "geral"}
         for token in result.replace("\n", " ").split():
             token_clean = token.strip(".,;:-*")
             if token_clean in valid_types:
@@ -1551,8 +1554,18 @@ class ExamReadError(RuntimeError):
     """
 
 
-EXAM_CATEGORIES = ("imagem", "dinamometria", "laboratorial")
-_STRUCTURED_MODULES = {"dinamometria": dynamometry, "laboratorial": lab_tests}
+EXAM_CATEGORIES = ("imagem", "dinamometria", "laboratorial", "folicular")
+_STRUCTURED_MODULES = {"dinamometria": dynamometry, "laboratorial": lab_tests, "folicular": follicles}
+# Mensagem quando a leitura não encontra o que o tipo de exame pede.
+_READ_ERRORS = {
+    "dinamometria": "os arquivos não parecem resultados de dinamometria. Confira o tipo de exame escolhido "
+                    "ou envie o relatório com os valores.",
+    "laboratorial": "os arquivos não parecem resultados laboratoriais. Confira o tipo de exame escolhido "
+                    "ou envie o relatório com os valores.",
+    "folicular": "nenhuma medida de folículo foi encontrada. O sistema não mede na imagem: envie o quadro do "
+                 "ultrassom com as medidas do caliper na tela (D1, D2), o laudo, ou digite as medidas no "
+                 "contexto clínico (ex.: \"OD folículo 24,2 × 17,3 mm\").",
+}
 # Um laudo laboratorial completo tem 60+ resultados: o JSON da leitura não cabe em 4 mil tokens.
 _STRUCTURED_MAX_TOKENS = int(os.environ.get("STRUCTURED_EXAM_MAX_TOKENS", "16000"))
 
@@ -1568,6 +1581,11 @@ _CATEGORY_KEYWORDS = {
         r"prote[ií]na c reativa|\bpcr\b", r"ferritina", r"vitamina d|25.?oh", r"\btsh\b", r"glicose|glicemia",
         r"colesterol", r"triglic", r"creatinina", r"valor(es)? de refer[eê]ncia", r"\bmg/dl\b", r"\bg/dl\b",
         r"\bu/l\b", r"\bng/ml\b", r"laborat[oó]rio", r"material:\s*sangue|soro",
+    ],
+    "folicular": [
+        r"fol[ií]cul", r"\bfol\s*\d", r"transvaginal|endovaginal", r"ov[aá]rio|ovary|\bov\s*vol",
+        r"endom[eé]tri", r"\bcfa\b|\bafc\b|antra(l|is)", r"ovula[çc]|\bfiv\b|indu[çc][ãa]o", r"\bdum\b",
+        r"\b(rt|lt)\s*fol",
     ],
 }
 
@@ -1803,11 +1821,7 @@ def _analyze_structured_exam(
                 "O arquivo parece ser um pedido de exames, não o resultado: não há valores para analisar. "
                 "Envie o laudo emitido pelo laboratório, com os resultados e as faixas de referência."
             ) from exc
-        label = "de dinamometria" if category == "dinamometria" else "laboratoriais"
-        raise ExamReadError(
-            f"Não foi possível ler os valores do exame: os arquivos não parecem resultados {label}. "
-            "Confira o tipo de exame escolhido ou envie o relatório com os valores."
-        ) from exc
+        raise ExamReadError(f"Não foi possível ler os valores do exame: {_READ_ERRORS[category]}") from exc
 
     _notify(on_progress, "interpretando")
     interpretation, interpretation_model = None, None
@@ -1843,7 +1857,8 @@ def _analyze_structured_exam(
 # ── Correlação dos exames de um paciente (prontuário) ─────────────────────────
 
 _CORRELATION_EXAM_MAX_CHARS = int(os.environ.get("CORRELATION_EXAM_MAX_CHARS", "3500"))
-_CORRELATION_LABELS = {"dinamometria": "Dinamometria", "laboratorial": "Exames laboratoriais"}
+_CORRELATION_LABELS = {"dinamometria": "Dinamometria", "laboratorial": "Exames laboratoriais",
+                       "folicular": "US transvaginal — controle folicular"}
 
 
 def _strip_references(report: str) -> str:
@@ -1978,8 +1993,10 @@ def analyze_exam_from_bytes(
             chamada que terminou depois do orçamento de tempo e foi descartada
         on_progress: chamado com a etapa atual ("identificando_regiao",
             "analisando", "consenso") — usado pela página de espera
-        exam_category: "imagem" (laudo radiológico), "dinamometria" ou
-            "laboratorial" (ver _analyze_structured_exam)
+        exam_category: "imagem" (laudo radiológico), "dinamometria",
+            "laboratorial" ou "folicular" (ver _analyze_structured_exam). Um
+            "imagem" que a detecção visual reconhece como pelve feminina segue
+            como "folicular".
     """
     if isinstance(exam_images_data, tuple) and len(exam_images_data) == 2 and isinstance(exam_images_data[0], bytes):
         exam_images_data = [exam_images_data]
@@ -2050,6 +2067,17 @@ def analyze_exam_from_bytes(
             ai_trace_id,
             posthog_distinct_id,
         ) if exam_images and not _deadline_expired(deadline, reserve_seconds=_DETECTION_RESERVE_SECONDS) else None
+        if visual_type == "pelve_feminina":
+            # US ginecológico enviado como "imagem": o laudo ortopédico não serve.
+            # Segue pelo módulo de controle folicular (medidas lidas + cálculos).
+            logger.info("Detecção visual: pelve feminina; análise segue como controle folicular.")
+            result = _analyze_structured_exam(
+                "folicular", gemini_client, model_name, anthropic_api_key, exam_images, user_description,
+                deadline, on_progress, posthog_client, ai_session_id, ai_trace_id, posthog_distinct_id,
+            )
+            result["usage"] = screening_usage + result["usage"]
+            _store_cached_analysis(cache_key, result)
+            return result
         if visual_type and visual_type != "geral":
             exam_type = visual_type
             logger.debug("Tipo de exame detectado visualmente: %s", exam_type)

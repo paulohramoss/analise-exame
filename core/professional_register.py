@@ -24,9 +24,9 @@ PERFIL_ESTUDANTE = "Estudante da área da saúde"
 PERFIL_OUTRO = "Outro profissional de saúde"
 
 # Perfis oferecidos nos formulários, na ordem de exibição.
-PERFIS = (PERFIL_MEDICO, "Radiologista", "Ortopedista", "Laudista", PERFIL_FISIOTERAPEUTA,
+PERFIS = (PERFIL_MEDICO, "Radiologista", "Ortopedista", "Ginecologista", "Laudista", PERFIL_FISIOTERAPEUTA,
           PERFIL_ESTUDANTE, PERFIL_OUTRO)
-_PERFIS_CRM = {PERFIL_MEDICO, "Radiologista", "Ortopedista", "Laudista"}
+_PERFIS_CRM = {PERFIL_MEDICO, "Radiologista", "Ortopedista", "Ginecologista", "Laudista"}
 
 EXEMPLO_CRM = "CRM-SP 123456"
 EXEMPLO_CREFITO = "CREFITO-3 123456-F"

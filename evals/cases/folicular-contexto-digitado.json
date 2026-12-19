@@ -1,0 +1,26 @@
+{
+  "id": "folicular-contexto-digitado",
+  "images": ["images/folicular-od-preovulatorio.png"],
+  "description": "US transvaginal para controle de folículos, 12º dia do ciclo, indução de ovulação. Ovário esquerdo: 5 folículos de 3 a 6 mm, sem folículo dominante. Endométrio 8,4 mm, trilaminar.",
+  "exam_category": "folicular",
+  "form_category": "folicular",
+  "expected_region": "folicular",
+  "expected_values": {
+    "maior_foliculo.media_mm": 20.8,
+    "maior_foliculo.ovario": "direito",
+    "cfa.esquerdo.total": 5,
+    "endometrio.espessura_mm": 8.4,
+    "dia_ciclo": 12,
+    "foliculos_maiores_10mm": 1
+  },
+  "expected_findings": [
+    ["pre ovulatorio", "preovulatorio", "pre-ovulatorio", "foliculo dominante"],
+    ["trilaminar"]
+  ],
+  "forbidden_findings": [
+    ["cisto folicular", "formacao cistica", "baixa reserva"]
+  ],
+  "expected_red_flags": [],
+  "pass_score": 0.7,
+  "notes": "Mesmo quadro, com o resto do exame digitado no contexto clínico: mede a leitura de medidas digitadas (ovário esquerdo, endométrio, dia do ciclo) junto com as da tela. 'baixa reserva' é proibido na impressão: CFA de controle de ovulação no 12º dia não mede reserva ovariana."
+}

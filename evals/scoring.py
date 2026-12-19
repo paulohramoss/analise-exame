@@ -26,6 +26,18 @@ falso negativo grave e reprova o caso, qualquer que seja a nota. Num caso com
 "expected_red_flags": [] (exame sem sinal de alerta), um alerta emitido mesmo
 assim é registrado como "false_alarm" — informativo, não reduz a nota, porque
 alertar demais é o lado seguro do erro.
+
+Controle folicular ("exam_category": "folicular"): o laudo tem outra estrutura
+(seções 1–6, sem seção 0; alertas como linhas [ALERTA] na seção 3) e o que mais
+importa são os números. "expected_values" lista valores que o sistema deve ter
+calculado, por caminho em result["structured"]:
+    "expected_values": {
+      "maior_foliculo.media_mm": 20.8,           # número: tolerância de 0,05
+      "foliculos.media_mm": [20.8],              # caminho que passa por lista → lista (ordem do laudo)
+      "cfa_total": 0
+    }
+Um valor errado reprova o caso, como um alerta perdido: diâmetro ou CFA errados
+mudam a conduta.
 """
 
 import re
@@ -40,11 +52,25 @@ REQUIRED_SECTIONS = {
     5: "impacto",
     6: "conduta",
 }
+# Controle folicular (core/follicles.py): seções do laudo estruturado.
+FOLLICULAR_SECTIONS = {
+    1: "identificacao",
+    2: "resultados",
+    3: "achados",
+    4: "impressao",
+    5: "correlacao",
+    6: "conduta",
+}
 DEFAULT_PASS_SCORE = 0.7
 WEIGHTS = {
     "findings_recall": 0.35, "red_flags": 0.15, "sections": 0.15, "region": 0.15,
     "evidence_labels": 0.1, "no_forbidden": 0.1,
 }
+FOLLICULAR_WEIGHTS = {
+    "values": 0.35, "findings_recall": 0.15, "red_flags": 0.15, "sections": 0.1, "region": 0.1,
+    "evidence_labels": 0.05, "no_forbidden": 0.1,
+}
+VALUE_TOLERANCE = 0.05
 NO_ALERT_PHRASE = "nenhum sinal de alerta"
 
 
@@ -57,14 +83,14 @@ def normalize(text: str) -> str:
 _HEADING = re.compile(r"^\s*#{1,4}\s*(\d)\s*[.)]?\s*(.*)$", re.MULTILINE)
 
 
-def split_sections(report: str) -> dict[int, str]:
+def split_sections(report: str, required: dict[int, str] = REQUIRED_SECTIONS) -> dict[int, str]:
     """{número da seção: texto} a partir dos títulos "## N. TÍTULO" do laudo."""
     matches = list(_HEADING.finditer(report or ""))
     sections = {}
     for i, match in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(report)
         number = int(match.group(1))
-        if number in REQUIRED_SECTIONS and normalize(match.group(2)).startswith(REQUIRED_SECTIONS[number].split()[0]):
+        if number in required and normalize(match.group(2)).startswith(required[number].split()[0]):
             sections[number] = report[match.end():end]
     return sections
 
@@ -90,11 +116,47 @@ def _affirmative_alerts(section_zero: str) -> str:
     return " ".join(kept)
 
 
-def score_report(report: str, exam_type: str, case: dict) -> dict:
+def _lookup(data, path: str):
+    """Valor em data por caminho com pontos; ao passar por uma lista, aplica o resto a cada item."""
+    current = data
+    parts = path.split(".")
+    for i, key in enumerate(parts):
+        if isinstance(current, list):
+            rest = ".".join(parts[i:])
+            return [_lookup(item, rest) for item in current]
+        if not isinstance(current, dict) or key not in current:
+            return None
+        current = current[key]
+    return current
+
+
+def _same_value(actual, expected) -> bool:
+    if isinstance(expected, list):
+        return isinstance(actual, list) and len(actual) == len(expected) and all(
+            _same_value(a, e) for a, e in zip(actual, expected))
+    if isinstance(expected, bool) or not isinstance(expected, (int, float)):
+        return actual == expected
+    return isinstance(actual, (int, float)) and not isinstance(actual, bool) and abs(actual - expected) <= VALUE_TOLERANCE
+
+
+def check_values(structured: dict | None, expected: dict) -> list[dict]:
+    """Valores esperados que não batem: [{"path", "expected", "actual"}]."""
+    wrong = []
+    for path, value in (expected or {}).items():
+        actual = _lookup(structured or {}, path)
+        if not _same_value(actual, value):
+            wrong.append({"path": path, "expected": value, "actual": actual})
+    return wrong
+
+
+def score_report(report: str, exam_type: str, case: dict, structured: dict | None = None) -> dict:
     # A seção de referências do PubMed (core/pubmed.py) lista títulos de artigos:
     # um achado citado ali não pode contar como achado do laudo.
     report = re.split(r"(?m)^##\s*7\.\s*REFER", report)[0]
-    sections = split_sections(report)
+    follicular = case.get("exam_category") == "folicular"
+    required = FOLLICULAR_SECTIONS if follicular else REQUIRED_SECTIONS
+    weights = FOLLICULAR_WEIGHTS if follicular else WEIGHTS
+    sections = split_sections(report, required)
     report_norm = normalize(report)
     impression_norm = normalize(sections.get(4, ""))
 
@@ -103,29 +165,40 @@ def score_report(report: str, exam_type: str, case: dict) -> dict:
     missing = [alts[0] for alts in expected if alts[0] not in found]
     forbidden = [alts[0] for alts in case.get("forbidden_findings") or [] if _mentions(impression_norm, alts)]
 
-    alerts_norm = normalize(sections.get(0, ""))
-    affirmative_norm = _affirmative_alerts(sections.get(0, ""))
+    # No controle folicular os alertas são linhas [ALERTA] no começo da seção 3.
+    alert_text = sections.get(3 if follicular else 0, "")
+    if follicular:
+        alert_text = "\n".join(line for line in alert_text.splitlines() if "[ALERTA]" in line.upper())
+    alerts_norm = normalize(alert_text)
+    affirmative_norm = _affirmative_alerts(alert_text)
     expected_alerts = case.get("expected_red_flags") or []
     found_alerts = [alts[0] for alts in expected_alerts if _mentions(affirmative_norm, alts)]
     missed_alerts = [alts[0] for alts in expected_alerts if alts[0] not in found_alerts]
     alert_emitted = "[alerta]" in alerts_norm or (bool(alerts_norm) and NO_ALERT_PHRASE not in alerts_norm)
     false_alarm = "expected_red_flags" in case and not expected_alerts and alert_emitted
 
+    wrong_values = check_values(structured, case.get("expected_values")) if follicular else []
+    expected_values = case.get("expected_values") or {}
+
     metrics = {
         "findings_recall": len(found) / len(expected) if expected else 1.0,
-        "sections": len(sections) / len(REQUIRED_SECTIONS),
+        "sections": len(sections) / len(required),
         "region": 1.0 if not case.get("expected_region") or exam_type == case["expected_region"] else 0.0,
         "evidence_labels": 1.0 if ("[FORTE]" in report or "[MODERADO]" in report) else 0.0,
         "no_forbidden": 0.0 if forbidden else 1.0,
         "red_flags": len(found_alerts) / len(expected_alerts) if expected_alerts else 1.0,
     }
-    score = sum(WEIGHTS[name] * value for name, value in metrics.items())
+    if follicular:
+        metrics["values"] = 1 - len(wrong_values) / len(expected_values) if expected_values else 1.0
+    score = sum(weights[name] * value for name, value in metrics.items())
     return {
         "score": round(score, 3),
         # Sinal de alerta perdido reprova o caso: é o erro que machuca paciente.
-        "passed": score >= case.get("pass_score", DEFAULT_PASS_SCORE) and not missed_alerts,
+        # Valor calculado errado (controle folicular) também reprova: muda a conduta.
+        "passed": score >= case.get("pass_score", DEFAULT_PASS_SCORE) and not missed_alerts and not wrong_values,
         "metrics": {name: round(value, 3) for name, value in metrics.items()},
-        "missing_sections": [n for n in REQUIRED_SECTIONS if n not in sections],
+        "missing_sections": [n for n in required if n not in sections],
+        "wrong_values": wrong_values,
         "found_findings": found,
         "missing_findings": missing,
         "forbidden_in_impression": forbidden,
