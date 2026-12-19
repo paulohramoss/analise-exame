@@ -420,7 +420,7 @@ def test_provedor_de_reserva(monkeypatch):
 def _login_as_admin(client):
     from web import config
 
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
 
 def test_rota_envia_o_tipo_escolhido(client, monkeypatch):
@@ -476,7 +476,7 @@ def test_renderizador_desenha_tabela_e_escapa_html():
         "process.stdout.write(window.renderLaudoMarkdown('| A | B |\\n|---|---|\\n| **x** <img src=y> | 1,0 |\\nfim'));"
     )
     html = subprocess.run(["node", "-e", script, str(ROOT / "static" / "laudo-ui.js")],
-                          capture_output=True, text=True, check=True).stdout
+                          capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert '<table class="laudo-table"><thead><tr><th>A</th><th>B</th></tr></thead>' in html
     assert "<td><strong>x</strong> &lt;img src=y&gt;</td>" in html and "<p>fim</p>" in html
 

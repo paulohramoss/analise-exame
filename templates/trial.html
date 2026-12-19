@@ -6,9 +6,9 @@
     <title>Teste gratuito — Three Health</title>
     {% import "_layout.html" as layout %}
     {{ layout.head_assets() }}
-    <script src="{{ static_url('laudo-ui.js') }}"></script>
-    <script src="{{ static_url('laudo-marcacoes.js') }}"></script>
-    <script src="{{ static_url('laudo-pdf.js') }}" defer></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('laudo-ui.js') }}"></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('laudo-marcacoes.js') }}"></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('laudo-pdf.js') }}" defer></script>
     <style>
         /* ── Trial Badge ── */
         .trial-badge {
@@ -833,8 +833,8 @@
                     <div class="report-header">
                         <h2>Laudo por IA</h2>
                         <div class="report-actions">
-                            <button onclick="downloadPDF()" class="btn-pdf">{{ layout.icon("printer", 16) }} Imprimir / PDF</button>
-                            <button onclick="copyReport()" class="btn-secondary btn-small">{{ layout.icon("copy", 16) }} Copiar</button>
+                            <button class="btn-pdf" data-action="download-pdf">{{ layout.icon("printer", 16) }} Imprimir / PDF</button>
+                            <button class="btn-secondary btn-small" data-action="copy-report">{{ layout.icon("copy", 16) }} Copiar</button>
                         </div>
                     </div>
                     <div class="report-content" id="report-content"></div>
@@ -843,7 +843,7 @@
 
             <!-- Análise restante / Nova análise -->
             <div style="display:flex; justify-content:center; margin-top:1rem; gap:0.75rem; flex-wrap:wrap">
-                <button class="btn-secondary" id="btn-new-analysis" onclick="newAnalysis()">
+                <button class="btn-secondary" id="btn-new-analysis">
                     {{ layout.icon("scan", 18) }} Nova análise
                 </button>
             </div>
@@ -971,7 +971,7 @@
         </div>
     </div>
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         const MAX_TRIALS = 5;
         const STORAGE_KEY = 'threehealth_trial_count';
 
@@ -1024,6 +1024,10 @@
         }
 
         function showError(msg) {
+            // A mensagem pode trazer a descrição da imagem feita pela IA: escapar.
+            const holder = document.createElement('div');
+            holder.textContent = String(msg);
+            msg = holder.innerHTML;
             document.getElementById('error-container').innerHTML =
                 `<div class="alert alert-error">{{ layout.icon('x-circle') }}<span>${msg}</span></div>`;
         }
@@ -1365,6 +1369,11 @@
                 findings: lastResult ? (lastResult.annotations || []) : [],
             });
         }
+
+        // Botões do laudo (sem onclick inline: a CSP bloqueia).
+        document.querySelector('[data-action="download-pdf"]')?.addEventListener('click', downloadPDF);
+        document.querySelector('[data-action="copy-report"]')?.addEventListener('click', copyReport);
+        document.getElementById('btn-new-analysis')?.addEventListener('click', newAnalysis);
     </script>
 </body>
 </html>

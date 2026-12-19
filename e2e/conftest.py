@@ -134,6 +134,9 @@ def pagina(servidor, navegador):
     page = context.new_page()
     erros = []
     page.on("pageerror", lambda exc: erros.append(str(exc)))
+    # Script ou handler inline bloqueado pela CSP (script-src com nonce) só
+    # aparece no console — e quebra o botão em silêncio.
+    page.on("console", lambda msg: erros.append(msg.text) if "Content Security Policy" in msg.text else None)
     page.base = servidor["url"]
     yield page
     context.close()

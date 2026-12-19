@@ -69,7 +69,7 @@
             </div>
             <form method="GET" class="toolbar">
                 <label for="mes" class="note">Mês</label>
-                <select id="mes" name="mes" onchange="this.form.submit()">
+                <select id="mes" name="mes" data-autosubmit>
                     {% for m in meses %}
                         <option value="{{ m.strftime('%Y-%m') }}"{{ ' selected' if m == mes }}>{{ m.strftime('%m/%Y') }}</option>
                     {% endfor %}

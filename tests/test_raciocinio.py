@@ -283,7 +283,7 @@ def test_sem_cliente_nao_grava_relatorio(monkeypatch):
 def _login_as_admin(client):
     from web import config
 
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
 
 def _analyze_mock(monkeypatch, **extra):
@@ -377,7 +377,7 @@ def test_renderizador_destaca_o_raciocinio_ate_a_proxima_secao():
         "process.stdout.write(window.renderLaudoMarkdown(process.argv[2]));"
     )
     html = subprocess.run(["node", "-e", script, str(ROOT / "static" / "laudo-ui.js"), BLOCO + "\n\n" + LAUDO],
-                          capture_output=True, text=True, check=True).stdout
+                          capture_output=True, text=True, encoding="utf-8", check=True).stdout
     inicio, fim = html.index('<section class="laudo-raciocinio">'), html.index("</section>")
     bloco = html[inicio:fim]
     assert "Para explicar ao paciente" in bloco and "Sinais de alerta" in bloco
@@ -396,7 +396,7 @@ def test_codificador_wav_do_gravador():
         "tempo: window.ThreeHealthEvalAudio.formatTime(125)})); });"
     )
     saida = json.loads(subprocess.run(["node", "-e", script, str(ROOT / "static" / "avaliacao-audio.js")],
-                                      capture_output=True, text=True, check=True).stdout)
+                                      capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert saida == {"size": 44 + 8, "type": "audio/wav", "riff": "RIFF", "rate": 16000, "canais": 1,
                      "amostra": 16383, "tempo": "2:05"}
 

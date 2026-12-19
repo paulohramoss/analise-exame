@@ -116,7 +116,7 @@
     <span id="status-text">Verificando pagamento automaticamente…</span>
   </div>
 
-  <button class="btn-secondary btn-block" id="btn-check" onclick="checkPayment()">
+  <button class="btn-secondary btn-block" id="btn-check">
     {{ layout.icon("refresh", 16) }} Verificar pagamento
   </button>
 
@@ -128,7 +128,7 @@
   <a href="/trial" class="back-link">← Voltar ao teste gratuito</a>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
   const PAYMENT_ID = "{{ payment_id }}";
   const CHECK_LABEL = {{ (layout.icon("refresh", 16) ~ ' Verificar pagamento')|tojson }};
   let attempts = 0;
@@ -182,6 +182,7 @@
   polling = setInterval(checkPayment, 5000);
   // Primeira verificação após 3 segundos
   setTimeout(checkPayment, 3000);
+  document.getElementById('btn-check').addEventListener('click', checkPayment);
 </script>
 
 </body>

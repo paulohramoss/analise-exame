@@ -264,6 +264,11 @@ a {
     color: var(--text);
 }
 
+/* Form que só envolve um botão (ex.: Sair): o botão vira item do flex do pai. */
+.inline-form {
+    display: contents;
+}
+
 .btn-secondary.is-current {
     background: var(--primary-light);
 }

@@ -38,7 +38,7 @@ REGIOES_EN = {
     "joelho": "Knee", "coluna": "Spine", "ombro": "Shoulder", "quadril": "Hip",
     "pe_tornozelo": "Foot and ankle", "mao_punho": "Hand and wrist", "cotovelo": "Elbow",
     "geral": "General", "dinamometria": "Dynamometry", "laboratorial": "Laboratory tests",
-    "correlacao": "Exam correlation",
+    "folicular": "Transvaginal US — follicle monitoring", "correlacao": "Exam correlation",
 }
 
 

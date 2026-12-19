@@ -399,7 +399,7 @@ def test_coordenacao_remove_aluno_mas_nao_a_si_mesma(client, banco):
 # ── Admin ─────────────────────────────────────────────────────────────────────
 
 def _admin(client):
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
 
 def test_admin_cadastra_instituicao(client, banco):

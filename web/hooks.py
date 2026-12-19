@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import secrets
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -27,6 +28,28 @@ _QUIET_PATH_PREFIXES = ("/static", "/health")
 _QUIET_PATH_MARKERS = ("/status",)
 
 
+def csp_nonce() -> str:
+    """Nonce da requisição para os <script> (ver set_security_headers).
+
+    Gerado sob demanda: só as respostas que renderizam um template com script
+    recebem `script-src` com nonce. Fora de requisição (e-mail, PDF) devolve ""."""
+    try:
+        nonce = g.get("csp_nonce")
+        if not nonce:
+            nonce = g.csp_nonce = secrets.token_urlsafe(18)
+        return nonce
+    except RuntimeError:
+        return ""
+
+
+def _content_security_policy(path: str) -> str:
+    policy = f"frame-ancestors {_frame_ancestors_for(path)}; base-uri 'self'; object-src 'none'"
+    # Só scripts do próprio domínio ou com o nonce desta resposta. Sem
+    # 'unsafe-inline': um <script> ou onclick injetado num laudo não executa.
+    # Handlers inline foram trocados por data-* (static/ui.js) e listeners.
+    return f"{policy}; script-src 'self' 'nonce-{csp_nonce()}'"
+
+
 def _is_quiet(path: str) -> bool:
     return path.startswith(_QUIET_PATH_PREFIXES) or any(marker in path for marker in _QUIET_PATH_MARKERS)
 
@@ -48,13 +71,19 @@ def _trusted_hosts() -> set[str]:
     return hosts
 
 
+# Landing page (WordPress) que embute o /trial quando TRIAL_FRAME_ANCESTORS não está definida.
+_DEFAULT_TRIAL_FRAME_ANCESTORS = ("https://threehealth.com.br", "https://www.threehealth.com.br")
+
+
 def _frame_ancestors_for(path: str) -> str:
-    # /trial é embutido via iframe na landing page (WordPress). TRIAL_FRAME_ANCESTORS
-    # lista quem pode embutir (ex.: "https://threehealth.com.br"); sem a variável,
-    # o /trial continua embutível em qualquer site, como antes.
+    # /trial é embutido via iframe na landing page. TRIAL_FRAME_ANCESTORS lista
+    # quem pode embutir; sem a variável, só a landing oficial. "*" libera
+    # qualquer site (comportamento antigo — expõe o trial a clickjacking).
     if path == "/trial":
         allowed = os.environ.get("TRIAL_FRAME_ANCESTORS", "").replace(",", " ").split()
-        return " ".join(["'self'", *allowed]) if allowed else "*"
+        if allowed == ["*"]:
+            return "*"
+        return " ".join(["'self'", *(allowed or _DEFAULT_TRIAL_FRAME_ANCESTORS)])
     return "'self'"
 
 
@@ -147,13 +176,9 @@ def register(app: Flask, build_version: str) -> None:
         # Microfone só para o próprio site: a avaliação em áudio é gravada no
         # navegador (static/avaliacao-audio.js). Iframes de terceiros seguem sem acesso.
         response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=()")
-        # CSP mínima e segura de ativar já: impede clickjacking, <base> injetado e
-        # plugins. Restringir script-src exige mover os scripts inline para
-        # arquivos/nonce — fica para uma etapa própria.
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            f"frame-ancestors {_frame_ancestors_for(request.path)}; base-uri 'self'; object-src 'none'",
-        )
+        # CSP: impede clickjacking, <base> injetado, plugins e scripts inline
+        # sem o nonce da resposta (templates usam nonce="{{ csp_nonce() }}").
+        response.headers.setdefault("Content-Security-Policy", _content_security_policy(request.path))
         if security.secure_cookie():
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response
@@ -233,6 +258,7 @@ def _register_jinja(app: Flask, build_version: str) -> None:
 
     app.jinja_env.globals["BUILD_VERSION"] = build_version
     app.jinja_env.globals["static_url"] = static_url
+    app.jinja_env.globals["csp_nonce"] = csp_nonce
     app.jinja_env.filters["datetime_br"] = presentation.format_datetime_br
     app.jinja_env.filters["exam_label"] = presentation.format_exam_label
     app.jinja_env.filters["date_br"] = presentation.format_date_br

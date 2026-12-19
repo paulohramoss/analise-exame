@@ -115,7 +115,7 @@ def test_account_export_and_delete_use_own_client_id(client, fake_db, monkeypatc
 
 
 def test_admin_sees_every_report(client, fake_db):
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
     assert client.get("/laudos/laudo-b").status_code == 200
     assert ("buscar_analise", "laudo-b", None, True) in fake_db.calls

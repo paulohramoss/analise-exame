@@ -42,7 +42,10 @@ class _AnalysisInput:
     user_description: str
     analysis_description: str  # descrição + contexto extraído do DICOM
     display_images: list[dict] = field(default_factory=list)
-    exam_category: str = "imagem"  # imagem | dinamometria | laboratorial
+    exam_category: str = "imagem"  # imagem | dinamometria | laboratorial | folicular
+    laudo_idioma: str = "pt-BR"  # pt-BR | en (core/idioma.py)
+    avaliacao_texto: str = ""  # avaliação clínica escrita pelo profissional (core/raciocinio.py)
+    avaliacao_audio: tuple[bytes, str] | None = None  # áudio da avaliação (bytes, mime); não é gravado
 
     @classmethod
     def from_uploads(cls, upload_items: list[dict], user_description: str) -> "_AnalysisInput":

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Acesso admin — Three Health</title>
+{% import "_layout.html" as layout %}
+{{ layout.head_assets() }}
+<style>
+.field-group { margin-bottom: 1rem; }
+</style>
+</head>
+<body class="auth-page">
+
+<div class="auth-card">
+  {{ layout.logo() }}
+
+  <h1>Acesso admin</h1>
+  <p class="subtitle">Uso interno. Informe a chave de administrador.</p>
+
+  {% if erro %}<div class="flash flash-error">{{ erro }}</div>{% endif %}
+
+  {# POST: a chave não fica na URL (histórico, logs de proxy, Referer). #}
+  <form method="POST" action="/admin/entrar" autocomplete="off">
+    <div class="field-group">
+      <label for="key">Chave</label>
+      <input type="password" id="key" name="key" required autofocus autocomplete="off">
+    </div>
+    <button type="submit" class="btn-primary btn-block">Entrar</button>
+  </form>
+</div>
+
+</body>
+</html>

@@ -18,7 +18,7 @@
     </label>
     <p class="feedback-status" id="ai-error-status" role="status" aria-live="polite"></p>
 </div>
-<script>
+<script nonce="{{ csp_nonce() }}">
 (function () {
     const box = document.getElementById('ai-error-box');
     if (!box) return;

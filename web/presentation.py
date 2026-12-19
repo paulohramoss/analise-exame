@@ -190,11 +190,15 @@ def build_consensus_info(model_used: str = "", analysis: str = "") -> dict:
 
 
 def exam_type_label(exam_type: str, laudo_idioma: str | None = None) -> str:
-    """Região/tipo do exame para exibição ("pe_tornozelo" → "Pe Tornozelo" / "Foot and ankle")."""
+    """Região/tipo do exame para exibição ("pe_tornozelo" → "Pé e Tornozelo" / "Foot and ankle").
+
+    Em português, o mesmo rótulo do laudo salvo (format_exam_label): a tela do
+    resultado e o histórico mostram o mesmo nome.
+    """
     exam_type = exam_type or ""
     if idioma.em_ingles(laudo_idioma) and exam_type in idioma.REGIOES_EN:
         return idioma.REGIOES_EN[exam_type]
-    return exam_type.replace("_", " ").title()
+    return format_exam_label(exam_type)
 
 
 def result_view(result: dict) -> dict:
@@ -202,7 +206,15 @@ def result_view(result: dict) -> dict:
     laudo_idioma = idioma.normalizar(result.get("idioma"))
     return {
         "analysis": result["analysis"],
-        "exam_type": result["exam_type"].replace("_", " ").title(),
+        "laudo_idioma": laudo_idioma,
+        # Pediu inglês e a tradução falhou: o laudo veio em português (avisar na tela).
+        "translation_failed": bool(result.get("traducao_falhou")),
+        # Raciocínio clínico (core/raciocinio.py): o que foi entendido do áudio e avisos.
+        "evaluation_transcript": result.get("avaliacao_transcrita") or "",
+        "evaluation_warning": result.get("avaliacao_aviso") or "",
+        "reasoning_ready": bool(result.get("raciocinio")),
+        "reasoning_failed": bool(result.get("raciocinio_falhou")),
+        "exam_type": exam_type_label(result["exam_type"], laudo_idioma),
         "references_used": result["references_used"],
         "model_used": result["model_used"],
         "consensus": build_consensus_info(result["model_used"], result["analysis"]),

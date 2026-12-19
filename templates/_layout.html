@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap">
 <link rel="stylesheet" href="{{ static_url('base.css') }}">
-<script src="{{ static_url('ui.js') }}" defer></script>
+<script nonce="{{ csp_nonce() }}" src="{{ static_url('ui.js') }}" defer></script>
 {%- endmacro %}
 
 {% macro logo(href="/", cls="") -%}
@@ -44,7 +44,8 @@
 {% if current != 'analise' %}<a href="/" class="btn-primary">Nova análise</a>{% endif %}
 {% if g.get('instituicao') and g.instituicao.get('papel') == 'coordenador' %}<a href="/instituicao" class="btn-secondary{{ ' is-current' if current == 'instituicao' }}"{% if current == 'instituicao' %} aria-current="page"{% endif %}>Instituição</a>{% endif %}
 <a href="/conta" class="btn-ghost{{ ' is-current' if current == 'conta' }}"{% if current == 'conta' %} aria-current="page"{% endif %}>Meus dados</a>
-<a href="/premium/logout" class="btn-ghost">Sair</a>
+{# POST: um link/imagem de outro site não consegue deslogar o usuário (CSRF). #}
+<form method="POST" action="/premium/logout" class="inline-form"><button type="submit" class="btn-ghost">Sair</button></form>
 {%- endmacro %}
 
 {% macro site_footer() -%}

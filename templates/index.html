@@ -6,7 +6,7 @@
     <title>Análise de exames por IA — Three Health</title>
     {% import "_layout.html" as layout %}
     {{ layout.head_assets() }}
-    <script src="{{ static_url('avaliacao-audio.js') }}" defer></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('avaliacao-audio.js') }}" defer></script>
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
     <style>
         .image-thumbnails {
@@ -663,7 +663,7 @@
         </div>
     </div>
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         // Toggle do Histórico Clínico
         const clinicalToggle = document.getElementById('clinical-toggle');
         const clinicalSection = document.getElementById('clinical-section');
@@ -943,7 +943,7 @@
             }
         });
     </script>
-    <script>
+    <script nonce="{{ csp_nonce() }}">
     // Ao escolher o paciente, pré-preenche idade, sexo e tratamentos do prontuário
     // (só campos vazios: o que o profissional digitou tem prioridade).
     (function () {

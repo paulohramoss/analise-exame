@@ -204,3 +204,76 @@ def test_trial_frame_ancestors_follow_configuration(client, monkeypatch):
     monkeypatch.setenv("TRIAL_FRAME_ANCESTORS", "https://threehealth.com.br")
     csp = client.get("/trial").headers["Content-Security-Policy"]
     assert "frame-ancestors 'self' https://threehealth.com.br" in csp
+
+
+# ── CSP com nonce (script-src) ────────────────────────────────────────────────
+
+def test_csp_bloqueia_script_inline_sem_nonce(client):
+    import re
+
+    resp = client.get("/login")
+    csp = resp.headers["Content-Security-Policy"]
+    match = re.search(r"script-src 'self' 'nonce-([A-Za-z0-9_-]+)'", csp)
+    assert match, csp
+    assert "unsafe-inline" not in csp
+    html = resp.get_data(as_text=True)
+    scripts = re.findall(r"<script(?![^>]*application/json)[^>]*>", html)
+    assert scripts
+    assert all(f'nonce="{match.group(1)}"' in tag for tag in scripts)
+
+
+def test_csp_nonce_muda_a_cada_resposta(client):
+    import re
+
+    def nonce():
+        return re.search(r"'nonce-([^']+)'", client.get("/login").headers["Content-Security-Policy"]).group(1)
+
+    assert nonce() != nonce()
+
+
+def test_templates_e_js_sem_handlers_inline_e_scripts_sem_nonce():
+    """onclick=/onsubmit= e <script> sem nonce seriam bloqueados pela CSP."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    handler = re.compile(r"""\son[a-z]+\s*=\s*["']""", re.IGNORECASE)
+    script_sem_nonce = re.compile(r"<script(?![^>]*application/json)(?![^>]*nonce=)[\s>]")
+    problemas = []
+    for path in [*root.glob("templates/*.html"), *root.glob("static/*.js")]:
+        text = path.read_text(encoding="utf-8")
+        if handler.search(text):
+            problemas.append(f"{path.name}: handler inline")
+        if path.suffix == ".html" and script_sem_nonce.search(text):
+            problemas.append(f"{path.name}: <script> sem nonce")
+        if path.suffix == ".js" and "<script" in text:
+            problemas.append(f"{path.name}: gera <script> (bloqueado pela CSP)")
+    assert not problemas, problemas
+
+
+def test_trial_sem_configuracao_so_aceita_a_landing_oficial(client, monkeypatch):
+    monkeypatch.delenv("TRIAL_FRAME_ANCESTORS", raising=False)
+    csp = client.get("/trial").headers["Content-Security-Policy"]
+    assert "frame-ancestors 'self' https://threehealth.com.br https://www.threehealth.com.br" in csp
+    assert "frame-ancestors *" not in csp
+
+
+def test_trial_frame_ancestors_asterisco_explicito(client, monkeypatch):
+    monkeypatch.setenv("TRIAL_FRAME_ANCESTORS", "*")
+    assert "frame-ancestors *" in client.get("/trial").headers["Content-Security-Policy"]
+
+
+# ── Login sem vazar quem é cliente pelo tempo de resposta ─────────────────────
+
+def test_login_com_email_desconhecido_tambem_calcula_hash(client, monkeypatch):
+    from web import accounts
+    from web.routes import auth
+
+    chamadas = []
+    monkeypatch.setattr(accounts, "find_active_plan", lambda email: None)
+    monkeypatch.setattr(auth, "check_password_hash", lambda h, s: chamadas.append(h) or False)
+
+    resp = client.post("/login", data={"email": "ninguem@example.com", "senha": "qualquer"})
+
+    assert resp.status_code == 200
+    assert len(chamadas) == 1

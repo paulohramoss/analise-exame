@@ -331,7 +331,7 @@ def test_idioma_do_laudo_sem_a_migration_e_portugues(monkeypatch):
 def _login_as_admin(client):
     from web import config
 
-    client.get(f"/admin/entrar?key={config.get_admin_key()}")
+    client.post("/admin/entrar", data={"key": config.get_admin_key()})
 
 
 def test_rota_envia_o_idioma_escolhido(client, monkeypatch):
@@ -420,7 +420,7 @@ def _pdf_html(lang):
         "images: [{src: 'data:image/png;base64,AA'}]}));"
     )
     return subprocess.run(["node", "-e", script, str(ROOT / "static" / "laudo-pdf.js"), lang],
-                          capture_output=True, text=True, check=True).stdout
+                          capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
 
 def test_pdf_em_ingles_tem_rotulos_e_aviso_proprios():

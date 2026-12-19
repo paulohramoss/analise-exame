@@ -79,7 +79,7 @@ def create_app() -> Flask:
 
     if config.is_local_runtime() and not os.environ.get("ADMIN_KEY", "").strip():
         logger.warning(
-            "ADMIN_KEY não definida — acesso admin local liberado via /admin/entrar?key=%s "
+            "ADMIN_KEY não definida — acesso admin local liberado em /admin/entrar com a chave %s "
             "(chave temporária, gerada nesta execução; defina ADMIN_KEY no .env para uma chave estável).",
             config.GENERATED_LOCAL_ADMIN_KEY,
         )
