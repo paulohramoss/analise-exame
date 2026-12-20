@@ -1,6 +1,6 @@
-# MedAI Analyzer
+# Three Health
 
-> Analisador de exames de imagem musculoesqueléticos, com laudo estruturado gerado por consenso entre Google Gemini e Claude.
+> Analisador de exames de imagem musculoesqueléticos, com laudo estruturado.
 
 ---
 
