@@ -199,14 +199,19 @@ def resumo_mes(instituicao: dict, mes: date | None = None) -> dict:
     campi: dict[str, dict] = {}
 
     def _campus(nome: str) -> dict:
-        return campi.setdefault(nome, {"campus": nome, "alunos": 0, "professores": 0, "laudos": 0, "custo_usd": 0.0})
+        return campi.setdefault(nome, {"campus": nome, "alunos": 0, "professores": 0, "coordenadores": 0, "laudos": 0, "custo_usd": 0.0})
 
     for membro in membros:
         linha = _campus(membro.get("campus") or "")
-        if membro.get("papel") == "aluno":
+        papel = membro.get("papel")
+        if papel == "aluno":
             linha["alunos"] += 1
-        else:
+        elif papel == "professor":
             linha["professores"] += 1
+        elif papel == "coordenador":
+            # Coluna própria: somados em "professores", as linhas por campus não
+            # fechavam com o total (que conta só professores).
+            linha["coordenadores"] += 1
     for item in uso:
         linha = _campus(item.get("campus") or "")
         linha["laudos"] += int(item.get("laudos") or 0)
