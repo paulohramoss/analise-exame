@@ -102,12 +102,12 @@
             </div>
             <div class="table-wrap">
                 <table>
-                    <thead><tr><th class="text">Campus</th><th>Alunos</th><th>Professores</th><th>Franquia do campus</th><th>Laudos</th>{% if admin %}<th>Custo IA (US$)</th>{% endif %}</tr></thead>
+                    <thead><tr><th class="text">Campus</th><th>Alunos</th><th>Professores</th><th>Coordenação</th><th>Franquia do campus</th><th>Laudos</th>{% if admin %}<th>Custo IA (US$)</th>{% endif %}</tr></thead>
                     <tbody>
                     {% for c in resumo.campi %}
                         <tr>
                             <td class="text">{{ c.campus or '(sem campus)' }}</td>
-                            <td>{{ c.alunos }}</td><td>{{ c.professores }}</td><td>{{ c.franquia }}</td><td>{{ c.laudos }}</td>
+                            <td>{{ c.alunos }}</td><td>{{ c.professores }}</td><td>{{ c.coordenadores }}</td><td>{{ c.franquia }}</td><td>{{ c.laudos }}</td>
                             {% if admin %}<td>{{ '%.2f' | format(c.custo_usd) }}</td>{% endif %}
                         </tr>
                     {% else %}

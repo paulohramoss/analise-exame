@@ -204,6 +204,19 @@ def test_resumo_soma_franquia_so_dos_alunos_e_calcula_excedente(banco):
     assert campi["Joaçaba"]["franquia"] == 30 and campi["Chapecó"]["laudos"] == 5
 
 
+def test_coordenador_tem_coluna_propria_e_campi_fecham_com_o_total(banco):
+    banco.membro("a@uni.edu.br", campus="Chapecó")
+    banco.membro("prof@uni.edu.br", papel="professor", campus="Chapecó")
+    banco.membro("coord@uni.edu.br", papel="coordenador", campus="Chapecó")
+
+    resumo = institucional.resumo_mes(banco.instituicoes[INST])
+
+    campus = {c["campus"]: c for c in resumo["campi"]}["Chapecó"]
+    assert (campus["alunos"], campus["professores"], campus["coordenadores"]) == (1, 1, 1)
+    assert sum(c["professores"] for c in resumo["campi"]) == resumo["professores"] == 1
+    assert sum(c["coordenadores"] for c in resumo["campi"]) == resumo["coordenadores"] == 1
+
+
 def test_franquia_esgotada_so_quando_o_contrato_bloqueia(banco):
     banco.membro("a@uni.edu.br")
     banco.registrar_uso_institucional(INST, institucional.mes_corrente().isoformat(), "Joaçaba", 10, 1.0)
@@ -356,6 +369,10 @@ def test_coordenacao_ve_o_painel_sem_custo_de_ia(client, banco):
 
     csv = client.get(f"/instituicao/{INST}/uso.csv").get_data(as_text=True)
     assert "custo_ia_usd" not in csv and "TOTAL" in csv
+    linhas = [linha.split(",") for linha in csv.lstrip("\ufeff").splitlines()]
+    assert linhas[0][3:5] == ["professores", "coordenadores"]
+    total = next(linha for linha in linhas if linha[1] == "TOTAL")
+    assert total[3:5] == ["0", "1"]  # a coordenação não entra como professor
 
 
 def test_coordenacao_nao_ve_outra_instituicao(client, banco):

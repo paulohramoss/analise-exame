@@ -238,19 +238,19 @@ def exportar_uso(instituicao_id: str):
     instituicao = _instituicao_ou_404(instituicao_id)
     resumo = institucional.resumo_mes(instituicao, _mes_da_requisicao())
     mes = resumo["mes"].strftime("%Y-%m")
-    cabecalho = ["mes", "campus", "alunos_ativos", "professores", "franquia_laudos", "laudos"]
+    cabecalho = ["mes", "campus", "alunos_ativos", "professores", "coordenadores", "franquia_laudos", "laudos"]
     if g.get("is_admin"):
         cabecalho.append("custo_ia_usd")
     linhas = [tuple(cabecalho)]
     for c in resumo["campi"]:
-        linha = [mes, c["campus"] or "(sem campus)", c["alunos"], c["professores"], c["franquia"], c["laudos"]]
+        linha = [mes, c["campus"] or "(sem campus)", c["alunos"], c["professores"], c["coordenadores"], c["franquia"], c["laudos"]]
         if g.get("is_admin"):
             linha.append(f"{c['custo_usd']:.4f}")
         linhas.append(tuple(linha))
-    linhas.append((mes, "TOTAL", resumo["alunos"], resumo["professores"], resumo["franquia"], resumo["laudos"]))
-    linhas.append((mes, "excedente (laudos)", "", "", "", resumo["excedente"]))
-    linhas.append((mes, "valor alunos (R$)", "", "", "", f"{resumo['valor_alunos']:.2f}"))
-    linhas.append((mes, "valor excedente (R$)", "", "", "", f"{resumo['valor_excedente']:.2f}"))
+    linhas.append((mes, "TOTAL", resumo["alunos"], resumo["professores"], resumo["coordenadores"], resumo["franquia"], resumo["laudos"]))
+    linhas.append((mes, "excedente (laudos)", "", "", "", "", resumo["excedente"]))
+    linhas.append((mes, "valor alunos (R$)", "", "", "", "", f"{resumo['valor_alunos']:.2f}"))
+    linhas.append((mes, "valor excedente (R$)", "", "", "", "", f"{resumo['valor_excedente']:.2f}"))
     return _csv(f"uso-{mes}.csv", linhas)
 
 
