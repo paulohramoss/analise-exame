@@ -6,7 +6,7 @@
 
 ## Visão Geral
 
-O **MedAI Analyzer** (plataforma Three Health) analisa imagens de exames ortopédicos — RM, Raio-X, TC e US de joelho, coluna, ombro, quadril, pé/tornozelo, mão/punho e cotovelo. O sistema identifica a região anatômica, compara com imagens de referência normais e gera um laudo estruturado com achados classificados por força de evidência, impressão diagnóstica e conduta. Com a chave da Anthropic configurada, Gemini e Claude analisam o exame de forma independente e uma síntese de consenso produz o laudo final.
+A **Three Health** analisa imagens de exames ortopédicos — RM, Raio-X, TC e US de joelho, coluna, ombro, quadril, pé/tornozelo, mão/punho e cotovelo. O sistema identifica a região anatômica, compara com imagens de referência normais e gera um laudo estruturado com achados classificados por força de evidência, impressão diagnóstica e conduta. Com a chave da Anthropic configurada, Gemini e Claude analisam o exame de forma independente e uma síntese de consenso produz o laudo final.
 
 > **Aviso clínico:** Esta ferramenta destina-se exclusivamente ao uso como auxiliar por profissionais de saúde habilitados. **Não substitui** o diagnóstico médico especializado.
 
