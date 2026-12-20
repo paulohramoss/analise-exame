@@ -369,7 +369,7 @@ def test_coordenacao_ve_o_painel_sem_custo_de_ia(client, banco):
 
     csv = client.get(f"/instituicao/{INST}/uso.csv").get_data(as_text=True)
     assert "custo_ia_usd" not in csv and "TOTAL" in csv
-    linhas = [linha.split(",") for linha in csv.lstrip("\ufeff").splitlines()]
+    linhas = [linha.split(";") for linha in csv.lstrip("\ufeff").splitlines()]  # o CSV usa ";"
     assert linhas[0][3:5] == ["professores", "coordenadores"]
     total = next(linha for linha in linhas if linha[1] == "TOTAL")
     assert total[3:5] == ["0", "1"]  # a coordenação não entra como professor
