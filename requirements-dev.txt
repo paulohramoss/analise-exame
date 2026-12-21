@@ -8,7 +8,7 @@ annotated-types==0.8.0
     # via
     #   -c requirements.txt
     #   pydantic
-anthropic==2.17.0
+anthropic==2.22.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -106,7 +106,7 @@ google-auth==2.56.2
     # via
     #   -c requirements.txt
     #   google-genai
-google-genai==3.7.0
+google-genai==3.11.1
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -275,11 +275,11 @@ platformdirs==4.13.0
     # via pip-audit
 pluggy==1.6.0
     # via pytest
-postgrest==2.34.1
+postgrest==2.34.3
     # via
     #   -c requirements.txt
     #   supabase
-posthog==8.11.2
+posthog==8.18.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -351,11 +351,11 @@ python-dotenv==1.2.4
     # via
     #   -c requirements.txt
     #   -r requirements.in
-realtime==2.34.1
+realtime==2.34.3
     # via
     #   -c requirements.txt
     #   supabase
-redis==8.2.0
+redis==8.2.1
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -374,13 +374,13 @@ requests==2.34.2
     #   posthog
 rich==15.0.0
     # via pip-audit
-rq==3.0.1
+rq==3.1.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
-ruff==0.17.6
+ruff==0.17.8
     # via -r requirements-dev.in
-sentry-sdk==3.0.2
+sentry-sdk==3.1.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -397,19 +397,19 @@ sortedcontainers==2.4.0
     # via
     #   cyclonedx-python-lib
     #   fakeredis
-storage3==2.34.1
+storage3==2.34.3
     # via
     #   -c requirements.txt
     #   supabase
-supabase==2.34.1
+supabase==2.34.3
     # via
     #   -c requirements.txt
     #   -r requirements.in
-supabase-auth==2.34.1
+supabase-auth==2.34.3
     # via
     #   -c requirements.txt
     #   supabase
-supabase-functions==2.34.1
+supabase-functions==2.34.3
     # via
     #   -c requirements.txt
     #   supabase
@@ -449,6 +449,7 @@ typing-inspection==0.4.2
 urllib3==2.8.0
     # via
     #   -c requirements.txt
+    #   posthog
     #   requests
     #   sentry-sdk
 websockets==14.2
