@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Política de privacidade — Three Health</title>
+{% import "_layout.html" as layout %}
+{{ layout.head_assets() }}
+<style>
+.policy { max-width: 760px; margin: 2rem auto; padding: 1.75rem 1.5rem; line-height: 1.65; }
+.policy h1 { margin: 1rem 0 .35rem; font-size: 1.45rem; }
+.policy h2 { margin: 1.75rem 0 .5rem; font-size: 1.1rem; }
+.policy p, .policy li { margin-bottom: .6rem; }
+.policy ul { padding-left: 1.2rem; }
+.policy .version { color: var(--text-muted); font-size: .85rem; }
+@media (max-width: 640px) { .policy { margin: 1rem; padding: 1.25rem 1rem; } }
+</style>
+</head>
+<body>
+<main class="card policy">
+  {{ layout.logo() }}
+  <h1>Política de privacidade</h1>
+  <p class="version">Atualizada em {{ versao }}. Vale para o site e para o aplicativo Three Health.</p>
+
+  <h2>Quem somos</h2>
+  <p>A Three Health é uma ferramenta de apoio, com inteligência artificial, para profissionais e estudantes da saúde analisarem exames.
+    {% if controlador %}Responsável: {{ controlador }}.{% endif %}</p>
+  <p>Decidimos como tratar os dados da sua conta. Quanto aos dados dos pacientes, quem decide é o profissional ou a instituição que os envia:
+    nós os tratamos para prestar o serviço. Se você é paciente, procure primeiro o profissional que o atendeu.</p>
+
+  <h2>Dados que tratamos</h2>
+  <ul>
+    <li><strong>Conta:</strong> nome, e-mail, senha (guardada só como hash), CPF ou CNPJ de quem contrata, perfil e registro profissional.</li>
+    <li><strong>Exames:</strong> imagens, PDFs e a descrição clínica que você envia, e o resultado gerado. As imagens são usadas na análise e
+      <strong>não ficam gravadas no nosso banco de dados</strong>; guardamos o resultado, a descrição e dados técnicos do arquivo, como nome, tipo e tamanho.</li>
+    <li><strong>Áudio:</strong> se você gravar a avaliação, o microfone é usado só enquanto você grava. O áudio é transcrito e não é guardado.</li>
+    <li><strong>Prontuário:</strong> dados dos pacientes que você cadastrar, com tratamentos e evolução. Nome e CPF ficam cifrados.</li>
+    <li><strong>Pagamentos:</strong> cobranças e situação do plano. Os dados do cartão são digitados na página do Asaas e não passam por nós.</li>
+    <li><strong>Uso e segurança:</strong> páginas acessadas, data, endereço IP, navegador e registros de erro.</li>
+    <li><strong>Novidades por e-mail:</strong> só se você marcar que quer receber.</li>
+  </ul>
+
+  <h2>Para que usamos</h2>
+  <p>Para gerar as análises, manter sua conta e seus prontuários, cobrar os planos, proteger o serviço, corrigir erros e cumprir obrigações legais.
+    Não vendemos dados e não os usamos para publicidade de terceiros.</p>
+
+  <h2>Como protegemos os identificadores</h2>
+  <p>Antes de enviar a descrição clínica à inteligência artificial, o sistema procura e remove nome, CPF, telefone, e-mail, data de nascimento e outros
+    identificadores. Nos PDFs, também os cobre na imagem da página. Essa remoção é automática e <strong>pode falhar</strong>, principalmente quando o
+    nome está escrito dentro da própria imagem: envie exames sem identificação sempre que possível.</p>
+
+  <h2>Com quem compartilhamos</h2>
+  <ul>
+    <li><strong>Google (Gemini) e Anthropic (Claude):</strong> recebem as imagens e o texto para gerar a análise. O áudio vai só para o Google.</li>
+    <li><strong>Vercel e Supabase:</strong> hospedagem do sistema e do banco de dados.</li>
+    <li><strong>Asaas:</strong> processamento dos pagamentos.</li>
+    <li><strong>PostHog e Sentry:</strong> estatísticas de uso e registro de erros, sem enviar as imagens nem os laudos.</li>
+    <li><strong>PubMed (NCBI):</strong> recebe só termos de busca, como o nome de uma lesão, para trazer artigos científicos.</li>
+    <li><strong>Google Fonts:</strong> fornece a fonte das páginas e recebe o endereço IP do seu aparelho.</li>
+    <li><strong>Sua instituição de ensino:</strong> se o acesso for contratado por ela, a coordenação acompanha o uso da turma.</li>
+  </ul>
+  <p>Alguns desses fornecedores tratam dados fora do Brasil.</p>
+
+  <h2>Por quanto tempo guardamos</h2>
+  <ul>
+    <li>Resultados e prontuários: enquanto a conta existir, ou até você excluir o paciente.</li>
+    <li>Análises do teste gratuito: 90 dias.</li>
+    <li>Registros de acesso: 12 meses.</li>
+    <li>Cobranças: pelo prazo exigido pela lei fiscal, sem vínculo com o cadastro depois da exclusão da conta.</li>
+    <li>E-mail de quem pediu para não receber mensagens: guardado para respeitar esse pedido.</li>
+  </ul>
+
+  <h2 id="exclusao">Como excluir sua conta e seus dados</h2>
+  <p>Entre na sua conta, abra <a href="/conta">Meus dados</a> e use <strong>Excluir minha conta</strong>. A exclusão é definitiva e apaga cadastro, resultados,
+    prontuários e histórico de acessos. Na mesma página você baixa uma cópia dos dados. Esqueceu a senha? <a href="/acesso">Recupere o acesso</a>.</p>
+
+  <h2>Seus direitos</h2>
+  <p>Pela LGPD (Lei 13.709/2018), você pode pedir confirmação do tratamento, acesso, correção, cópia ou eliminação dos seus dados, saber com quem foram
+    compartilhados e retirar um consentimento. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).</p>
+
+  <h2>Cookies e dados no aparelho</h2>
+  <p>Usamos cookies para manter você conectado, proteger o acesso e medir o uso das páginas. O aplicativo guarda no aparelho apenas arquivos de aparência, preferências de tela e a
+    página de aviso “sem conexão”, nunca resultados ou exames, a não ser os arquivos que você mesmo baixar.</p>
+
+  {% if contato %}
+  <h2>Fale conosco</h2>
+  <p>Dúvidas ou pedidos sobre privacidade: <a href="mailto:{{ contato }}">{{ contato }}</a>.</p>
+  {% endif %}
+</main>
+</body>
+</html>

@@ -50,7 +50,20 @@ def _init_sentry() -> None:
         release=BUILD_VERSION,
         integrations=[FlaskIntegration(), LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)],
         traces_sample_rate=float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0")),
-        send_default_pii=False,
+        # Dado de saúde não vai para o Sentry — como no PostHog. O SDK 3 coleta quase
+        # tudo por padrão, então cada categoria é desligada explicitamente.
+        max_request_body_size="never",
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "gen_ai": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            "stack_frame_variables": False,
+        },
     )
     logger.info("Sentry inicializado (release=%s)", BUILD_VERSION)
 

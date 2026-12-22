@@ -354,9 +354,12 @@ def premium_required(f):
             # página inicial faria o response.json() do navegador falhar sem mensagem útil.
             if request.is_json or "application/json" in (request.headers.get("Accept") or ""):
                 return jsonify({"error": "Sessão expirada. Entre novamente para continuar."}), 401
-            flash(Markup(
-                'Para analisar exames, <a href="/planos" style="font-weight:700;">contrate um plano</a>.'
-            ), "error")
+            if g.get("app_loja"):  # app da Play Store: sem link de compra (web/loja.py)
+                flash(Markup('Para continuar, <a href="/login" style="font-weight:700;">entre com sua conta</a>.'), "error")
+            else:
+                flash(Markup(
+                    'Para analisar exames, <a href="/planos" style="font-weight:700;">contrate um plano</a>.'
+                ), "error")
             return redirect(url_for("analysis.index"))
         return f(*args, **kwargs)
     return decorated

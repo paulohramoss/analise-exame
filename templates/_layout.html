@@ -4,6 +4,9 @@
 {# Favicon, fonte e base visual. Inclua no <head> antes do CSS da página. #}
 {% macro head_assets() -%}
 <link rel="icon" type="image/svg+xml" href="{{ static_url('favicon.svg') }}">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="{{ static_url('icons/apple-touch-icon.png') }}">
+<meta name="theme-color" content="#ffffff">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap">
@@ -52,7 +55,7 @@
 <footer class="site-footer">
     <div class="site-footer-content">
         {{ logo(cls="logo-sm") }}
-        <span class="site-footer-note">A análise por IA é ferramenta de apoio e não substitui a avaliação do médico responsável.</span>
+        <span class="site-footer-note">A análise por IA é ferramenta de apoio e não substitui a avaliação do médico responsável. <a href="/privacidade">Política de privacidade</a></span>
     </div>
 </footer>
 {%- endmacro %}

@@ -62,8 +62,9 @@
 
   <div class="auth-links">
     <a href="/acesso">Esqueceu a senha ou primeiro acesso?</a>
-    <a href="/checkout?src=login" class="link-muted">Ainda não tem plano? Contratar agora</a>
+    {% if not g.app_loja %}<a href="/checkout?src=login" class="link-muted">Ainda não tem plano? Contratar agora</a>{% endif %}
     <a href="/trial" class="link-muted">Voltar ao teste gratuito</a>
+    <a href="/privacidade" class="link-muted">Política de privacidade</a>
   </div>
 </div>
 

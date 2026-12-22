@@ -8,10 +8,10 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from flask import Flask, flash, g, jsonify, make_response, redirect, request, url_for
+from flask import Flask, flash, g, jsonify, make_response, redirect, render_template, request, url_for
 
 from core.logging_config import new_trace_id, posthog_log_capture_enabled
-from web import access_log, accounts, presentation, security
+from web import access_log, accounts, loja, presentation, security
 from web import posthog as posthog_mod
 from web.extensions import RateLimitExceeded
 
@@ -24,7 +24,8 @@ _CSRF_EXEMPT_PATHS = {"/webhook/asaas", "/api/analyze"}
 
 # Sem sessão, sem log de acesso: health check do monitor e o polling de status
 # (uma requisição a cada 2s por análise em andamento) só gerariam ruído.
-_QUIET_PATH_PREFIXES = ("/static", "/health")
+# Arquivos do PWA também: o navegador os busca sozinho, sem ser uma visita.
+_QUIET_PATH_PREFIXES = ("/static", "/health", "/sw.js", "/manifest.webmanifest", "/offline", "/.well-known/")
 _QUIET_PATH_MARKERS = ("/status",)
 
 
@@ -101,7 +102,9 @@ def register(app: Flask, build_version: str) -> None:
         g.instituicao = None  # vínculo da sessão institucional (core.institucional.contexto_da_sessao)
         g.modo = None
 
-        if request.path.startswith(("/static", "/health")):
+        g.app_loja = loja.no_app()
+
+        if request.path.startswith(_QUIET_PATH_PREFIXES):
             return
         g.visitor_id = posthog_mod.visitor_id_from_cookie(request.cookies.get(posthog_mod.VISITOR_COOKIE))
         g.new_visitor = g.visitor_id is None
@@ -158,6 +161,15 @@ def register(app: Flask, build_version: str) -> None:
             return None
         logger.warning("Requisição recusada por origem não confiável (origin=%s, path=%s)", source, request.path)
         return jsonify({"error": "Origem da requisição não permitida."}), 403
+
+    @app.before_request
+    def bloqueia_venda_no_app():
+        """No app da Play Store não há preço nem checkout (ver web/loja.py)."""
+        if not g.get("app_loja") or not loja.caminho_de_venda(request.path):
+            return None
+        if request.method != "GET":
+            return jsonify({"error": "Não é possível contratar pelo aplicativo."}), 403
+        return render_template("compra_indisponivel.html"), 403
 
     @app.after_request
     def set_visitor_cookie(response):

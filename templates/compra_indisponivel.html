@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Entrar — Three Health</title>
+{% import "_layout.html" as layout %}
+{{ layout.head_assets() }}
+<style>
+.app-card { max-width: 440px; margin: 3rem auto; padding: 2rem 1.5rem; text-align: center; }
+.app-card h1 { font-size: 1.35rem; margin: 1.25rem 0 .5rem; }
+.app-card p { color: var(--text-muted); margin-bottom: 1.25rem; }
+@media (max-width: 640px) { .app-card { margin: 1.5rem 1rem; } }
+</style>
+</head>
+<body>
+<main class="card app-card">
+  {{ layout.logo() }}
+  {# Sem dizer onde comprar: a política do Google Play não permite. #}
+  <h1>Não disponível no aplicativo</h1>
+  <p>Não é possível contratar pelo aplicativo. Se você já tem uma conta, entre para continuar.</p>
+  <a href="/login" class="btn-primary btn-block">Entrar</a>
+</main>
+</body>
+</html>

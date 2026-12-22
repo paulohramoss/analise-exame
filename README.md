@@ -195,6 +195,9 @@ Os testes não usam rede nem o seu `.env` (ver `tests/conftest.py`).
   `email_descadastros` e não recebe mais nada além de e-mail essencial da conta.
   Para ligar o lembrete: `CRON_SECRET` na Vercel (o cron está em `vercel.json`,
   todo dia às 10h de Brasília) + SMTP e `APP_BASE_URL` configurados.
+- **Política pública:** `/privacidade` (`templates/politica_privacidade.html`). Mudou o
+  tratamento de dados ou entrou fornecedor novo? Atualize o texto e a `POLITICA_VERSAO`.
+- **App Android:** passo a passo da Play Store em [`docs/PLAY_STORE.md`](docs/PLAY_STORE.md).
 - **Retenção:** prazos aplicados diariamente pelo banco — ver
   [`docs/SCHEMA.md`](docs/SCHEMA.md#retenção-de-dados-lgpd).
 
