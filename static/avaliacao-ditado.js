@@ -41,7 +41,11 @@
         const label = root.querySelector('[data-eval-dictate-label]') || button;
         const timer = root.querySelector('[data-eval-timer]');
         const status = root.querySelector('[data-eval-status]');
-        const field = root.querySelector('textarea[name="clinical_evaluation"]');
+        // Campo de destino: o marcado na página (ex.: nota da evolução) ou o da avaliação no envio.
+        const field = root.querySelector('[data-dictation-field]') || root.querySelector('textarea[name="clinical_evaluation"]');
+        const idleLabel = (root.dataset && root.dataset.dictationLabel) || 'Ditar avaliação';
+        const hint = (root.dataset && root.dataset.dictationHint)
+            || 'Ouvindo… fale onde dói, os testes, a função e o que o paciente quer voltar a fazer.';
         const unsupported = root.querySelector('[data-eval-unsupported]');
 
         if (!Recognition) {
@@ -67,7 +71,7 @@
             }
             win.clearInterval(tick);
             button.classList.remove('is-recording');
-            label.textContent = 'Ditar avaliação';
+            label.textContent = idleLabel;
             timer.textContent = '';
             setStatus(message || (field.value.trim() ? 'Ditado encerrado. Confira o texto antes de enviar.' : ''), isError);
         }
@@ -117,7 +121,7 @@
             startedAt = Date.now();
             button.classList.add('is-recording');
             label.textContent = 'Parar ditado';
-            setStatus('Ouvindo… fale onde dói, os testes, a função e o que o paciente quer voltar a fazer.');
+            setStatus(hint);
             timer.textContent = '0:00';
             tick = win.setInterval(() => { timer.textContent = formatTime((Date.now() - startedAt) / 1000); }, 500);
             field.focus();

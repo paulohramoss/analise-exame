@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
-from core import acompanhamento, analyzer, comparacao, db, idioma, patient_crypto, privacy
+from core import acompanhamento, analyzer, comparacao, db, escriba, idioma, patient_crypto, privacy
 from web import config, costs, posthog, prontuario
 from web.extensions import rate_limit
 from web.security import premium_required
@@ -563,6 +563,46 @@ def nova_evolucao(paciente_id: str):
     else:
         flash("Não foi possível registrar a evolução agora.", "error")
     return redirect(url_for("pacientes.detalhe", paciente_id=paciente_id) + "#evolucao")
+
+
+@bp.route("/pacientes/<paciente_id>/evolucoes/organizar", methods=["POST"])
+@premium_required
+@rate_limit("SESSION_NOTE_RATE_LIMIT", "60 per hour")
+def organizar_evolucao(paciente_id: str):
+    """Escriba da sessão: o ditado vira a evolução em SOAP para o profissional conferir (nada é salvo aqui)."""
+    g.modo = "premium"
+    cliente_id, paciente = _own_patient_or_404(paciente_id)
+    data = request.get_json(silent=True) or {}
+    ditado = str(data.get("ditado") or "").strip()
+    if len(ditado) < 15:
+        return jsonify({"error": "Dite ou escreva um pouco mais sobre a sessão antes de organizar."}), 400
+    if not config.has_ai_provider():
+        return jsonify({"error": "Serviço de análise temporariamente indisponível. Tente novamente mais tarde."}), 503
+    if costs.blocked_by_cost_budget("premium"):
+        return jsonify({"error": "Limite de gasto diário atingido. Tente novamente mais tarde."}), 429
+
+    # Nome, CPF e telefone não vão para a IA.
+    ditado = escriba.sem_nome(privacy.redact_identifiers(ditado)[0], paciente.get("nome"))
+    contexto = {
+        "idade": prontuario.idade(paciente.get("data_nascimento")),
+        "sexo": paciente.get("sexo"),
+        "tratamentos": [
+            " ".join(p for p in [t.get("tipo") or "", t.get("regiao") or ""] if p)
+            for t in db.listar_tratamentos(paciente_id, cliente_id) if not t.get("data_fim")
+        ][:5],
+    }
+    try:
+        resultado = analyzer.organize_session_note(
+            ditado, contexto, api_key=config.get_api_key(), anthropic_api_key=config.get_anthropic_api_key(),
+            model_name=config.get_model_name(), posthog_client=posthog.init_posthog(),
+            posthog_distinct_id=str(cliente_id),
+        )
+    except Exception:
+        logger.exception("Falha ao organizar a evolução ditada")
+        return jsonify({"error": "Não foi possível organizar agora. O texto ditado continua no campo: salve como está ou tente de novo."}), 503
+    costs.record_analysis_cost("premium", {**resultado, "exam_type": "evolucao"})
+    _capture("session_note_organized")
+    return jsonify({key: resultado[key] for key in ("nota", "dor_eva", "funcao", "faltou")})
 
 
 @bp.route("/pacientes/<paciente_id>/correlacionar", methods=["POST"])
