@@ -684,6 +684,7 @@
                     Você tem <strong id="analyses-remaining">5 análises</strong> gratuitas disponíveis.
                 </p>
 
+                {% if not g.app_loja %}
                 <!-- Aviso: múltiplas imagens apenas no plano pago -->
                 <div class="multi-image-lock">
                     {{ layout.icon("lock", 18) }}
@@ -697,6 +698,7 @@
                         </a>
                     </span>
                 </div>
+                {% endif %}
 
                 <form id="trial-form">
                     <div class="upload-area" id="upload-area">
@@ -878,8 +880,9 @@
             <div id="last-analysis-warning" style="display:none; margin-top:1rem">
                 <div class="alert alert-warning">
                     {{ layout.icon("alert-triangle") }}
-                    <span>Você utilizou suas <strong>5 análises gratuitas</strong>. Escolha um plano para continuar.</span>
+                    <span>Você utilizou suas <strong>5 análises gratuitas</strong>. {% if g.app_loja %}Entre com sua conta para continuar.{% else %}Escolha um plano para continuar.{% endif %}</span>
                 </div>
+                {% if not g.app_loja %}
                 <div class="upgrade-plans" style="margin-top:0.75rem">
                     <a href="/checkout?src=trial_ultima_analise&plan=mensal" class="upgrade-plan-card">
                         <div class="upc-title">Mensal</div>
@@ -901,6 +904,7 @@
                         <div class="upc-btn">Assinar</div>
                     </a>
                 </div>
+                {% endif %}
             </div>
         </div>
 
@@ -911,9 +915,12 @@
                 <h2>Suas análises gratuitas foram utilizadas!</h2>
                 <p>
                     Você experimentou a análise de exames por IA da <strong>Three Health</strong>.
-                    Escolha o plano ideal e tenha acesso ilimitado a laudos precisos gerados com IA de última geração.
+                    {% if g.app_loja %}Se você já tem uma conta, entre para continuar.{% else %}Escolha o plano ideal e tenha acesso ilimitado a laudos precisos gerados com IA de última geração.{% endif %}
                 </p>
 
+                {% if g.app_loja %}
+                <a href="/login" class="btn-secondary">Entrar</a>
+                {% else %}
                 <div class="upgrade-features">
                     <span class="upgrade-feature">{{ layout.icon("check", 14) }} Análises ilimitadas</span>
                     <span class="upgrade-feature">{{ layout.icon("check", 14) }} Upload de múltiplas imagens</span>
@@ -950,6 +957,7 @@
                         <div class="upc-btn">Assinar</div>
                     </a>
                 </div>
+                {% endif %}
 
                 <p class="trial-exhausted-note">
                     Dúvidas? Entre em contato: <strong>renan_carlos_berte@hotmail.com</strong>

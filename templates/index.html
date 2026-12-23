@@ -305,7 +305,7 @@
             {{ layout.app_nav("analise") }}
         {% else %}
             <a href="/login" class="btn-secondary">Entrar</a>
-            <a href="/planos" class="btn-primary">Ver planos</a>
+            {% if not g.app_loja %}<a href="/planos" class="btn-primary">Ver planos</a>{% endif %}
         {% endif %}
     {% endcall %}
 

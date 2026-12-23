@@ -148,3 +148,9 @@
     window.showToast = showToast;
     window.copyToClipboard = copyToClipboard;
 })();
+
+/* PWA: registra o service worker (templates/sw.js). Fora de iframe: o /trial é
+   embutido na landing page e não deve instalar nada por lá. */
+if ('serviceWorker' in navigator && window.top === window.self) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

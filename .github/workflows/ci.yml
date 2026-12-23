@@ -39,7 +39,11 @@ jobs:
         # partir de requirements.in) não pode ter CVE conhecido. Para corrigir:
         #   pip-compile --strip-extras --upgrade-package <pacote> requirements.in
         #   pip-compile --strip-extras --upgrade-package <pacote> requirements-dev.in
-        run: pip-audit -r requirements.txt
+        #
+        # Exceção temporária: CVE-2026-137940 (Pillow <= 13.0.0) só atinge divisão e
+        # módulo do ImageMath, que o projeto não usa, e a correção (13.1.0) ainda não
+        # está no PyPI. Ao atualizar o Pillow, REMOVA o --ignore-vuln.
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   e2e:
     # Fluxos principais no navegador (e2e/): cadastro, exame, edição do laudo,
