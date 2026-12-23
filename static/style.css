@@ -841,3 +841,5 @@
 .eval-recorder audio { height: 36px; max-width: 100%; }
 .eval-status { font-size: 0.8rem; color: var(--text-muted, #64748b); }
 .eval-status.is-error { color: #b91c1c; }
+/* Botões com display próprio ignoram o atributo hidden sem esta regra (ditado sem suporte). */
+.eval-recorder [hidden] { display: none !important; }

@@ -6,6 +6,8 @@
     <title>Prontuário — Three Health</title>
     {% import "_layout.html" as layout %}
     {{ layout.head_assets() }}
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('avaliacao-ditado.js') }}" defer></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('evolucao-escriba.js') }}" defer></script>
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
     <link rel="stylesheet" href="{{ static_url('prontuario.css') }}">
 </head>
@@ -239,7 +241,9 @@
 
                 <section class="card">
                     <h2 class="pt-section-title">{{ layout.icon("activity", 20) }} Registrar evolução</h2>
-                    <form class="pt-form" method="POST" action="{{ url_for('pacientes.nova_evolucao', paciente_id=paciente.id) }}">
+                    <form class="pt-form" method="POST" action="{{ url_for('pacientes.nova_evolucao', paciente_id=paciente.id) }}"
+                          data-session-scribe data-eval-dictation data-dictation-label="Ditar sessão"
+                          data-dictation-hint="Ouvindo… fale o que o paciente relatou, o que você mediu, sua leitura e o plano.">
                         <div class="pt-grid">
                             <div>
                                 <label for="ev-data">Data</label>
@@ -254,10 +258,20 @@
                                 <input type="number" id="ev-funcao" name="funcao" min="0" max="100" step="1">
                             </div>
                         </div>
+                        <div class="eval-recorder">
+                            <button type="button" class="btn-secondary btn-small" data-eval-dictate>{{ layout.icon("mic", 16) }} <span data-eval-dictate-label>Ditar sessão</span></button>
+                            <span class="eval-timer" data-eval-timer aria-live="polite"></span>
+                            <button type="button" class="btn-secondary btn-small" data-organize
+                                    data-organize-url="{{ url_for('pacientes.organizar_evolucao', paciente_id=paciente.id) }}">{{ layout.icon("zap", 16) }} Organizar com IA</button>
+                            <button type="button" class="btn-ghost btn-small" data-organize-undo hidden>Desfazer</button>
+                            <p class="eval-status" data-eval-unsupported hidden>Este navegador não faz ditado: escreva a nota ou, no celular, use o microfone do teclado.</p>
+                        </div>
+                        <p class="eval-status" data-eval-status aria-live="polite"></p>
+                        <p class="eval-status" data-organize-status aria-live="polite"></p>
                         <div class="pt-field">
                             <label for="ev-nota">Nota da consulta</label>
-                            <textarea id="ev-nota" name="nota" rows="3" maxlength="3000" placeholder="Queixa atual, exame físico, resposta ao tratamento, conduta..."></textarea>
-                            <small>Função: use o escore do seu protocolo (KOOS, Lysholm, Oswestry invertido, DASH invertido…) em escala 0–100, onde 100 é sem limitação.</small>
+                            <textarea id="ev-nota" name="nota" rows="6" maxlength="3000" data-dictation-field placeholder="Dite ou escreva a sessão: o que o paciente relatou, o que você mediu e fez, sua leitura e o plano. &quot;Organizar com IA&quot; deixa no formato SOAP."></textarea>
+                            <small>Confira a evolução antes de salvar. Não fale o nome do paciente: ele e outros identificadores saem antes de o texto ir para a IA. Função: use o escore do seu protocolo (KOOS, Lysholm, Oswestry invertido, DASH invertido…) em escala 0–100, onde 100 é sem limitação.</small>
                         </div>
                         <button type="submit" class="btn-primary">Salvar evolução</button>
                     </form>

@@ -23,7 +23,7 @@ from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
 
-from core import annotations, dynamometry, idioma, follicles, lab_tests, pubmed, raciocinio
+from core import annotations, dynamometry, escriba, idioma, follicles, lab_tests, pubmed, raciocinio
 from core.env import configured, gemini_enabled
 from core import ai_errors, ai_monitor, shared_cache
 from core.ai_errors import AIProvidersUnavailable
@@ -46,6 +46,11 @@ _RETRY_DELAY = float(os.environ.get("AI_RETRY_DELAY_SECONDS", "1.0"))
 # 22s com timeouts proporcionais: a síntese (que exige 12s livres) quase nunca
 # cabia, e o "consenso dual" virava "consenso rápido" sem ninguém perceber.
 _ANALYSIS_BUDGET_SECONDS = float(os.environ.get("ANALYSIS_BUDGET_SECONDS", "90"))
+# Só com o Claude (GEMINI_ENABLED=false ou Gemini fora), não há outro laudo para
+# entregar se o prazo estourar: o texto era cortado no meio (seção 6, "Laudo
+# resumido"). Esse modo ganha um orçamento maior — vale mesmo com
+# ANALYSIS_BUDGET_SECONDS=90 configurado. vercel.json dá 300 s à função.
+_CLAUDE_ONLY_BUDGET_SECONDS = float(os.environ.get("CLAUDE_ONLY_BUDGET_SECONDS", "170"))
 # Parte dos 90 s reservada ao que acontece fora do analisador (receber o
 # upload, salvar o laudo, responder): tudo aqui dentro — laudo, marcações e
 # referências — termina antes, para a resposta inteira caber no orçamento.
@@ -61,7 +66,9 @@ _GEMINI_MAX_OUTPUT_TOKENS = int(os.environ.get("GEMINI_MAX_OUTPUT_TOKENS", "6144
 _GEMINI_THINKING_BUDGET = int(os.environ.get("GEMINI_THINKING_BUDGET", "0"))
 _CLAUDE_ANALYSIS_TIMEOUT_SECONDS = float(os.environ.get("CLAUDE_ANALYSIS_TIMEOUT_SECONDS", "45"))
 _CLAUDE_SYNTHESIS_TIMEOUT_SECONDS = float(os.environ.get("CLAUDE_SYNTHESIS_TIMEOUT_SECONDS", "25"))
-_CLAUDE_ANALYSIS_MAX_TOKENS = int(os.environ.get("CLAUDE_ANALYSIS_MAX_TOKENS", "4096"))
+# O laudo com CIF e plano de reabilitação passa de 4096 tokens: com esse teto ele
+# era cortado por tamanho. Só os tokens escritos são cobrados.
+_CLAUDE_ANALYSIS_MAX_TOKENS = int(os.environ.get("CLAUDE_ANALYSIS_MAX_TOKENS", "8000"))
 _CLAUDE_SYNTHESIS_MAX_TOKENS = int(os.environ.get("CLAUDE_SYNTHESIS_MAX_TOKENS", "4096"))
 # Tempo mínimo que precisa restar no orçamento para tentar a síntese de consenso.
 _SYNTHESIS_RESERVE_SECONDS = float(os.environ.get("SYNTHESIS_RESERVE_SECONDS", "12"))
@@ -2387,6 +2394,38 @@ def _add_clinical_reasoning(
     return result
 
 
+_SESSION_NOTE_TIMEOUT_SECONDS = float(os.environ.get("SESSION_NOTE_TIMEOUT_SECONDS", "40"))
+
+
+def organize_session_note(
+    ditado: str,
+    contexto: dict,
+    api_key: str,
+    anthropic_api_key: str = "",
+    model_name: str = "gemini-2.5-flash",
+    posthog_client=None,
+    posthog_distinct_id: str | None = None,
+) -> dict:
+    """Ditado da sessão → evolução em SOAP (core/escriba.py). Só texto: Claude, com o Gemini de reserva.
+
+    Levanta ValueError se a IA não devolver uma evolução aproveitável.
+    """
+    api_key, anthropic_api_key = configured(api_key), configured(anthropic_api_key)
+    use_gemini = bool(api_key) and gemini_enabled() and not (anthropic_api_key and _gemini_circuit_is_open())
+    if not use_gemini and not anthropic_api_key:
+        raise RuntimeError("Nenhum provedor de IA configurado.")
+    gemini_client = _make_gemini_client(api_key, posthog_client) if use_gemini else None
+    text, item, model = _generate_structured_text(
+        gemini_client, model_name, anthropic_api_key, [], escriba.build_prompt(ditado, contexto),
+        time.monotonic() + _SESSION_NOTE_TIMEOUT_SECONDS, prefer_claude=True, json_mode=True,
+        posthog_client=posthog_client, posthog_distinct_id=posthog_distinct_id,
+    )
+    campos = escriba.parse(text)
+    if not campos:
+        raise ValueError("A IA não devolveu uma evolução aproveitável.")
+    return {**campos, "nota": escriba.montar_nota(campos), "model_used": model, "usage": [item] if item else []}
+
+
 def analyze_exam_from_bytes(
     exam_images_data: list[tuple[bytes, str]] | tuple[bytes, str],
     exam_filename: str,
@@ -2455,7 +2494,6 @@ def analyze_exam_from_bytes(
     if cached_result:
         return cached_result
 
-    deadline = started + _ANALYSIS_BUDGET_SECONDS - _RESPONSE_MARGIN_SECONDS
     if posthog_client is not None:
         ai_trace_id = ai_trace_id or str(uuid.uuid4())
         ai_session_id = f"analysis-{ai_trace_id}"
@@ -2466,6 +2504,8 @@ def analyze_exam_from_bytes(
     use_gemini = bool(api_key) and gemini_enabled() and not (anthropic_api_key and _gemini_circuit_is_open())
     if not use_gemini and not anthropic_api_key:
         raise RuntimeError("Nenhum provedor de IA configurado.")
+    budget = _ANALYSIS_BUDGET_SECONDS if use_gemini else max(_ANALYSIS_BUDGET_SECONDS, _CLAUDE_ONLY_BUDGET_SECONDS)
+    deadline = started + budget - _RESPONSE_MARGIN_SECONDS
     gemini_client = _make_gemini_client(api_key, posthog_client) if use_gemini else None
 
     # Avaliação do profissional (texto e/ou áudio): entra no contexto clínico do

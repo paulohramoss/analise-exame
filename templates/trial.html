@@ -1225,7 +1225,7 @@
 
         // Consulta /trial/analyze/status/<job_id> periodicamente até o job terminar.
         // Retorna os dados finais (mesmo formato da resposta síncrona) ou null em caso de erro.
-        async function pollTrialJobStatus(statusUrl, intervalMs = 2000, maxAttempts = 90) {
+        async function pollTrialJobStatus(statusUrl, intervalMs = 2000, maxAttempts = 225) {
             for (let attempt = 0; attempt < maxAttempts; attempt++) {
                 await new Promise(resolve => setTimeout(resolve, intervalMs));
 

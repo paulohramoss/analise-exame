@@ -73,7 +73,7 @@
       const statusUrl = "{{ status_url }}";
       const resultadoUrl = "{{ resultado_url }}";
 
-      async function pollStatus(intervalMs = 2500, maxAttempts = 90) {
+      async function pollStatus(intervalMs = 2500, maxAttempts = 180) {
           for (let attempt = 0; attempt < maxAttempts; attempt++) {
               try {
                   const resp = await fetch(statusUrl);

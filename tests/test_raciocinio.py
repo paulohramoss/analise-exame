@@ -349,11 +349,12 @@ def test_aviso_do_audio_aparece_no_resultado(client, monkeypatch):
     assert "Não foi possível ouvir o áudio da avaliação." in resp.get_data(as_text=True)
 
 
-def test_formulario_tem_a_etapa_da_avaliacao(client):
+def test_formulario_tem_a_etapa_da_avaliacao_com_ditado(client):
     _login_as_admin(client)
     html = client.get("/").get_data(as_text=True)
-    assert 'name="clinical_evaluation"' in html and 'name="evaluation_audio"' in html
-    assert "data-eval-record" in html and "avaliacao-audio.js" in html
+    assert 'name="clinical_evaluation"' in html and "data-eval-dictate" in html and "avaliacao-ditado.js" in html
+    # Com o Gemini desligado não há transcrição de áudio no servidor: o formulário não envia áudio.
+    assert 'name="evaluation_audio"' not in html and "avaliacao-audio.js" not in html
 
 
 def test_api_aceita_avaliacao(client, monkeypatch):
@@ -384,23 +385,50 @@ def test_renderizador_destaca_o_raciocinio_ate_a_proxima_secao():
     assert "1. IDENTIFICAÇÃO DO EXAME" not in bloco and "1. IDENTIFICAÇÃO DO EXAME" in html[fim:]
 
 
-def test_codificador_wav_do_gravador():
-    script = (
-        "global.window = {}; global.document = {readyState: 'complete', querySelectorAll: () => []};"
-        "require(process.argv[1]);"
-        "const blob = window.ThreeHealthEvalAudio.encodeWav(new Float32Array([0, 0.5, -1, 1]), 16000);"
-        "blob.arrayBuffer().then(b => { const v = new DataView(b);"
-        "process.stdout.write(JSON.stringify({size: blob.size, type: blob.type,"
-        "riff: String.fromCharCode(v.getUint8(0), v.getUint8(1), v.getUint8(2), v.getUint8(3)),"
-        "rate: v.getUint32(24, true), canais: v.getUint16(22, true), amostra: v.getInt16(46, true),"
-        "tempo: window.ThreeHealthEvalAudio.formatTime(125)})); });"
-    )
-    saida = json.loads(subprocess.run(["node", "-e", script, str(ROOT / "static" / "avaliacao-audio.js")],
-                                      capture_output=True, text=True, encoding="utf-8", check=True).stdout)
-    assert saida == {"size": 44 + 8, "type": "audio/wav", "riff": "RIFF", "rate": 16000, "canais": 1,
-                     "amostra": 16383, "tempo": "2:05"}
+def _ditado(cenario):
+    saida = subprocess.run(
+        ["node", str(ROOT / "tests" / "js" / "ditado_harness.js"), str(ROOT / "static" / "avaliacao-ditado.js"), cenario],
+        capture_output=True, text=True, encoding="utf-8", check=True,
+    ).stdout
+    return json.loads(saida)
+
+
+def test_ditado_escreve_no_campo_e_reinicia_nas_pausas():
+    d = _ditado("normal")
+    assert d["suporte"] and d["lang"] == "pt-BR" and d["continuo"] and d["parcial"]
+    assert d["rotuloGravando"] == "Parar ditado"
+    assert d["previa"] == 'Ouvindo… "dor anterior no joelho direito"' and d["campoDuranteParcial"] == ""
+    assert d["campo"] == "Dor anterior no joelho direito Clarke positivo"
+    assert d["reinicios"] == 2  # o navegador encerrou numa pausa e o ditado voltou sozinho
+    assert not d["ativo"] and d["parou"] and d["reiniciosDepoisDeParar"] == 2  # parado de propósito: não reinicia
+    assert d["rotuloFinal"] == "Ditar avaliação" and "Confira o texto" in d["status"]
+    assert d["limite"] == 6000
+
+
+def test_ditado_soma_ao_texto_ja_escrito():
+    assert _ditado("texto_existente")["campo"] == "Dor medial. dor anterior no joelho direito Clarke positivo"
+
+
+def test_ditado_segue_o_idioma_do_laudo():
+    assert _ditado("ingles")["lang"] == "en-US"
+
+
+def test_ditado_sem_permissao_do_microfone():
+    d = _ditado("sem_permissao")
+    assert not d["ativo"] and d["erroMarcado"] and "Sem acesso ao microfone" in d["erro"]
+
+
+def test_navegador_sem_ditado_mostra_a_dica_do_teclado():
+    d = _ditado("sem_suporte")
+    assert not d["suporte"] and d["botaoEscondido"] and d["dicaVisivel"]
 
 
 def test_microfone_liberado_so_para_o_proprio_site(client):
     politica = client.get("/health").headers["Permissions-Policy"]
     assert "microphone=(self)" in politica and "camera=()" in politica and "geolocation=()" in politica
+
+
+def test_botao_de_ditado_some_de_verdade_sem_suporte():
+    """O botão tem display próprio: sem esta regra, o atributo hidden não o escondia."""
+    css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+    assert ".eval-recorder [hidden] { display: none !important; }" in css
