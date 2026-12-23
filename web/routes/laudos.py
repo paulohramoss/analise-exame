@@ -363,7 +363,12 @@ def validacao_clinica():
             payload = {"success": ok, "message": message} if ok else {"error": message}
             return jsonify(payload), status
         flash(message, "success" if ok else "error")
-        return redirect(request.referrer or url_for("laudos.laudos"))
+        # Volta sempre para o laudo salvo (uma página GET). O referrer podia ser
+        # /analyze, que só aceita POST: o profissional via "Method Not Allowed"
+        # logo depois de salvar a validação do resultado recém-gerado.
+        if analise_id:
+            return redirect(url_for("laudos.laudo_detalhe", analise_id=analise_id) + "#validacao-clinica")
+        return redirect(url_for("laudos.laudos"))
 
     if not analise_id:
         return _respond("Laudo sem identificação para validação.", 400, False)

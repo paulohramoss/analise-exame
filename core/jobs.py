@@ -32,7 +32,10 @@ _QUEUE_NAME = os.environ.get("ANALYSIS_QUEUE_NAME", "analysis")
 # Plano pago (premium e API) passa na frente do trial: o worker esvazia esta fila primeiro.
 _PRIORITY_QUEUE_NAME = f"{_QUEUE_NAME}-prioridade"
 _PRIORITY_MODES = {"premium", "api"}
-_JOB_TIMEOUT_SECONDS = int(os.environ.get("ANALYSIS_JOB_TIMEOUT_SECONDS", "180"))
+# Cobre o laudo só com o Claude (CLAUDE_ONLY_BUDGET_SECONDS, 170 s) mais as
+# etapas com prazo próprio (marcação, raciocínio, tradução). Com 180 s o worker
+# matava o job no meio de um laudo longo.
+_JOB_TIMEOUT_SECONDS = int(os.environ.get("ANALYSIS_JOB_TIMEOUT_SECONDS", "420"))
 _JOB_RESULT_TTL_SECONDS = int(os.environ.get("ANALYSIS_JOB_RESULT_TTL_SECONDS", "3600"))
 
 _redis_conn = None

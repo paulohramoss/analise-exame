@@ -512,3 +512,40 @@ def test_checkout_pending_without_payment_id_redirects_to_checkout(client):
 def test_checkout_pending_renders_with_payment_id(client):
     resp = client.get("/checkout/pending?payment_id=pay_1&invoice_url=https://asaas.example/pay_1")
     assert resp.status_code == 200
+
+
+def test_validacao_pelo_resultado_recem_gerado_volta_ao_laudo_salvo(client, monkeypatch):
+    """O resultado logo após o envio vem de POST /analyze: voltar ao referrer dava 405."""
+    _login_as_admin(client)
+    monkeypatch.setattr(
+        db, "buscar_analise",
+        lambda analise_id, cliente_id=None, include_all=False: {"analise_completa": "laudo", "tipo_exame": "joelho"},
+    )
+    monkeypatch.setattr(db, "salvar_diagnostico_validado", lambda **kwargs: "diag-1")
+    monkeypatch.setattr(db, "salvar_feedback", lambda **kwargs: "feedback-1")
+
+    resp = client.post(
+        "/validacao-clinica",
+        data={"analysis_id": "a1", "final_diagnosis": "Lesão do LCA confirmada", "concordance_score": "90"},
+        headers={"Referer": "http://localhost/analyze"},
+    )
+
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/laudos/a1#validacao-clinica")
+    assert "/analyze" not in resp.headers["Location"]
+
+
+def test_validacao_com_erro_tambem_volta_ao_laudo(client):
+    _login_as_admin(client)
+    resp = client.post("/validacao-clinica", data={"analysis_id": "a1"},
+                       headers={"Referer": "http://localhost/analyze"})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/laudos/a1#validacao-clinica")
+
+
+def test_formulario_de_validacao_tem_ancora(client, monkeypatch):
+    _login_as_admin(client)
+    monkeypatch.setattr(
+        db, "buscar_analise",
+        lambda analise_id, cliente_id=None, include_all=False: {"id": "a1", "analise_completa": "laudo", "tipo_exame": "joelho"},
+    )
+    assert 'id="validacao-clinica"' in client.get("/laudos/a1").get_data(as_text=True)
