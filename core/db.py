@@ -2356,3 +2356,112 @@ def salvar_webhook(
         }).execute()
     except Exception:
         logger.exception("Erro em salvar_webhook")
+
+
+# ── Prescrição de exercícios (core/exercicios.py; migration 2026-12-24) ──────
+
+_PROGRAMA_COLUMNS = "id, paciente_id, cliente_id, titulo, orientacoes, itens, token, ativo, created_at, updated_at"
+
+
+def buscar_programa(paciente_id: str, cliente_id: str) -> dict | None:
+    """Programa ativo do paciente (do profissional atual), ou None."""
+    db = _get_client()
+    if not db or not paciente_id or not cliente_id:
+        return None
+    try:
+        res = (
+            db.table("programas_exercicio").select(_PROGRAMA_COLUMNS)
+            .eq("paciente_id", paciente_id).eq("cliente_id", cliente_id).eq("ativo", True)
+            .order("updated_at", desc=True).limit(1).execute()
+        )
+        return res.data[0] if res.data else None
+    except Exception:
+        logger.warning("programas_exercicio indisponível (migration 2026-12-24 aplicada?)", exc_info=True)
+        return None
+
+
+def salvar_programa(paciente_id: str, cliente_id: str, titulo: str, orientacoes: str, itens: list[dict],
+                    token: str) -> str | None:
+    """Cria o programa ou atualiza o ativo (o link do paciente continua o mesmo)."""
+    db = _get_client()
+    if not db or not paciente_id or not cliente_id:
+        return None
+    try:
+        atual = buscar_programa(paciente_id, cliente_id)
+        campos = {"titulo": titulo, "orientacoes": orientacoes or None, "itens": itens,
+                  "updated_at": datetime.now(timezone.utc).isoformat()}
+        if atual:
+            res = (
+                db.table("programas_exercicio").update(campos)
+                .eq("id", atual["id"]).eq("cliente_id", cliente_id).execute()
+            )
+            return atual["id"] if res.data else None
+        res = db.table("programas_exercicio").insert({
+            **campos, "paciente_id": paciente_id, "cliente_id": cliente_id, "token": token,
+        }).execute()
+        return res.data[0]["id"] if res.data else None
+    except Exception:
+        logger.exception("Erro em salvar_programa")
+        return None
+
+
+def trocar_token_programa(programa_id: str, cliente_id: str, token: str) -> bool:
+    """Novo link do paciente; o anterior deixa de abrir."""
+    db = _get_client()
+    if not db or not programa_id or not cliente_id:
+        return False
+    try:
+        res = (
+            db.table("programas_exercicio").update({"token": token})
+            .eq("id", programa_id).eq("cliente_id", cliente_id).execute()
+        )
+        return bool(res.data)
+    except Exception:
+        logger.exception("Erro em trocar_token_programa")
+        return False
+
+
+def buscar_programa_por_token(token: str) -> dict | None:
+    """Programa ativo pelo link do paciente (página pública, sem login)."""
+    db = _get_client()
+    if not db or not token:
+        return None
+    try:
+        res = (
+            db.table("programas_exercicio").select(_PROGRAMA_COLUMNS)
+            .eq("token", token).eq("ativo", True).limit(1).execute()
+        )
+        return res.data[0] if res.data else None
+    except Exception:
+        logger.warning("Programa por token indisponível", exc_info=True)
+        return None
+
+
+def registrar_execucao_programa(programa_id: str, data: str, dor_eva: int | None) -> bool:
+    """O paciente marcou "fiz hoje" (um registro por dia; marcar de novo atualiza a dor)."""
+    db = _get_client()
+    if not db or not programa_id or not data:
+        return False
+    try:
+        res = db.table("programa_registros").upsert(
+            {"programa_id": programa_id, "data": data, "dor_eva": dor_eva}, on_conflict="programa_id,data",
+        ).execute()
+        return bool(res.data)
+    except Exception:
+        logger.exception("Erro em registrar_execucao_programa")
+        return False
+
+
+def listar_registros_programa(programa_id: str, desde: str) -> list[dict]:
+    db = _get_client()
+    if not db or not programa_id:
+        return []
+    try:
+        res = (
+            db.table("programa_registros").select("data, dor_eva")
+            .eq("programa_id", programa_id).gte("data", desde).order("data").execute()
+        )
+        return res.data or []
+    except Exception:
+        logger.warning("programa_registros indisponível", exc_info=True)
+        return []

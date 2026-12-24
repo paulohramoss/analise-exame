@@ -843,3 +843,21 @@
 .eval-status.is-error { color: #b91c1c; }
 /* Botões com display próprio ignoram o atributo hidden sem esta regra (ditado sem suporte). */
 .eval-recorder [hidden] { display: none !important; }
+
+/* Prescrição de exercícios (paciente_detalhe) */
+.program-share { margin: .5rem 0 1rem; }
+.program-share-row { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.program-share-row input { flex: 1 1 260px; min-width: 0; }
+.program-relink { margin-top: .3rem; }
+.program-adherence { background: var(--surface-muted, #f1f5f9); border-radius: 10px; padding: .6rem .8rem; margin-bottom: 1rem; font-size: .9rem; }
+.program-days { display: flex; gap: 4px; margin-top: .4rem; }
+.program-days i { width: 14px; height: 14px; border-radius: 4px; background: #cbd5e1; display: inline-block; }
+.program-days i.ok { background: #16a34a; }
+.program-items { display: grid; gap: .6rem; margin: .8rem 0; }
+.program-item { border: 1px solid var(--border); border-radius: 12px; padding: .7rem .8rem; margin: 0; display: grid; gap: .4rem; }
+.program-item-head { display: flex; gap: .4rem; align-items: center; }
+.program-item-head input { flex: 1; font-weight: 700; }
+.program-item-dose { display: grid; grid-template-columns: 90px 1fr 1fr; gap: .4rem; }
+.program-ref { font-size: .75rem; color: var(--text-muted); margin: 0; }
+.program-item [hidden], [data-program-empty][hidden] { display: none !important; }
+@media (max-width: 560px) { .program-item-dose { grid-template-columns: 1fr 1fr; } }

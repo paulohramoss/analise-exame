@@ -174,6 +174,15 @@ Migration `2026-11-14-perfil-profissional-termo-erros-ia.sql`.
 - O prontuário exige conta de profissional com plano ativo: sem plano a rota
   redireciona para os planos; o acesso local (sem conta) não cadastra pacientes.
 
+## Prescrição de exercícios
+
+Migration: `supabase_migrations/2026-12-24-programa-exercicios.sql`.
+
+- `programas_exercicio`: programa domiciliar do paciente (um ativo por paciente). `itens` (jsonb) = `[{id, nome, series, repeticoes, frequencia, obs, video}]`; `id` aponta para a biblioteca de `core/exercicios.py`, de onde vêm o "como fazer" e as referências. `token` é o segredo do link do paciente (`/p/<token>`); trocar o token desativa o link antigo.
+- `programa_registros`: um registro por dia (`unique (programa_id, data)`) quando o paciente marca "fiz hoje", com `dor_eva` opcional (0–10).
+
+Sem nome nem CPF do paciente. Tudo some em cascata com o paciente e com a conta do profissional. RLS só para `service_role`. Enquanto a migration não for aplicada, o prontuário abre normalmente e só a prescrição fica indisponível.
+
 ## Retenção de dados (LGPD)
 
 Prazos aplicados diariamente por `aplicar_retencao_dados()` (pg_cron, migration

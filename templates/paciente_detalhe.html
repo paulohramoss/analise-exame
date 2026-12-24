@@ -8,6 +8,7 @@
     {{ layout.head_assets() }}
     <script nonce="{{ csp_nonce() }}" src="{{ static_url('avaliacao-ditado.js') }}" defer></script>
     <script nonce="{{ csp_nonce() }}" src="{{ static_url('evolucao-escriba.js') }}" defer></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('programa-exercicios.js') }}" defer></script>
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
     <link rel="stylesheet" href="{{ static_url('prontuario.css') }}">
 </head>
@@ -340,6 +341,100 @@
                         </div>
                         <button type="submit" class="btn-secondary">Adicionar tratamento</button>
                     </form>
+                </section>
+
+                <section class="card" id="programa" data-exercise-program>
+                    <h2 class="pt-section-title">{{ layout.icon("activity", 20) }} Programa de exercícios</h2>
+                    <p class="card-description">Exercícios domiciliares com base nos principais estudos de cada articulação. O paciente recebe um link (sem login), vê como fazer e marca os dias em que fez e a dor.</p>
+                    {% if programa %}
+                    <div class="program-share">
+                        <label for="programa-link">Link do paciente</label>
+                        <div class="program-share-row">
+                            <input type="text" id="programa-link" value="{{ programa_link }}" readonly data-program-link>
+                            <button type="button" class="btn-secondary btn-small" data-program-copy>{{ layout.icon("copy", 16) }} Copiar</button>
+                            <a class="btn-secondary btn-small" target="_blank" rel="noopener noreferrer"
+                               href="https://wa.me/?text={{ ('Seu programa de exercícios: ' ~ programa_link)|urlencode }}">WhatsApp</a>
+                        </div>
+                        <form method="POST" action="{{ url_for('pacientes.novo_link_programa', paciente_id=paciente.id) }}" class="program-relink">
+                            <button type="submit" class="btn-ghost btn-small">Gerar novo link (o atual deixa de abrir)</button>
+                        </form>
+                    </div>
+                    {% if programa_adesao %}
+                    <div class="program-adherence">
+                        <strong>Adesão nos últimos 14 dias: {{ programa_adesao.feitos }} de {{ programa_adesao.total }}</strong>
+                        {% if programa_adesao.dor_media is not none %}<span> · dor média relatada {{ programa_adesao.dor_media }}/10</span>{% endif %}
+                        <div class="program-days" aria-hidden="true">
+                            {% for d in programa_adesao.dias %}<i class="{{ 'ok' if d.feito }}" title="{{ d.data|date_br }}{% if d.dor is not none %} · dor {{ d.dor }}{% endif %}"></i>{% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+                    {% endif %}
+
+                    <form class="pt-form" method="POST" action="{{ url_for('pacientes.salvar_programa', paciente_id=paciente.id) }}">
+                        <div class="pt-grid">
+                            <div>
+                                <label for="pg-titulo">Título</label>
+                                <input type="text" id="pg-titulo" name="titulo" maxlength="120" value="{{ programa.titulo if programa else 'Programa de exercícios' }}">
+                            </div>
+                            <div>
+                                <label for="pg-biblioteca">Adicionar da biblioteca</label>
+                                <select id="pg-biblioteca" data-program-library>
+                                    <option value="">— Escolha um exercício —</option>
+                                    {% for grupo in biblioteca_exercicios %}
+                                    <optgroup label="{{ grupo.articulacao }}">
+                                        {% for e in grupo.exercicios %}
+                                        <option value="{{ e.id }}" data-nome="{{ e.nome }}" data-series="{{ e.series }}" data-repeticoes="{{ e.repeticoes }}" data-frequencia="{{ e.frequencia }}"
+                                                data-ref="{% for r in e.referencias %}{{ r.autor }} {{ r.ano }} (PMID {{ r.pmid }}){% if not loop.last %}; {% endif %}{% endfor %}">{{ e.nome }} — {{ e.indicacao }}</option>
+                                        {% endfor %}
+                                    </optgroup>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                        <div class="program-items" data-program-items>
+                            {% for it in programa_itens %}
+                            <fieldset class="program-item" data-program-item>
+                                <input type="hidden" name="ex_id" value="{{ it.id }}">
+                                <div class="program-item-head">
+                                    <input type="text" name="ex_nome" value="{{ it.nome }}" maxlength="120" aria-label="Exercício" required>
+                                    <button type="button" class="btn-ghost btn-small" data-program-remove aria-label="Remover exercício">✕</button>
+                                </div>
+                                <div class="program-item-dose">
+                                    <input type="number" name="ex_series" value="{{ it.series or '' }}" min="1" max="10" aria-label="Séries" placeholder="Séries">
+                                    <input type="text" name="ex_repeticoes" value="{{ it.repeticoes }}" maxlength="60" aria-label="Repetições ou tempo" placeholder="Repetições / tempo">
+                                    <input type="text" name="ex_frequencia" value="{{ it.frequencia }}" maxlength="40" aria-label="Frequência" placeholder="Frequência">
+                                </div>
+                                <input type="text" name="ex_obs" value="{{ it.obs }}" maxlength="300" aria-label="Observação" placeholder="Observação (carga, cuidado, progressão)">
+                                <input type="url" name="ex_video" value="{{ it.video }}" maxlength="300" aria-label="Link de vídeo" placeholder="Link de vídeo (https://, opcional)">
+                                {% if it.referencias %}<p class="program-ref">Base: {% for r in it.referencias %}{{ r.autor }} {{ r.revista }} {{ r.ano }} (PMID {{ r.pmid }}){% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+                            </fieldset>
+                            {% endfor %}
+                        </div>
+                        <p class="card-description" data-program-empty{% if programa_itens %} hidden{% endif %}>Escolha exercícios na biblioteca acima, ou adicione um exercício livre.</p>
+                        <button type="button" class="btn-ghost btn-small" data-program-add>{{ layout.icon("plus", 16) }} Exercício livre</button>
+                        <div class="pt-field">
+                            <label for="pg-orientacoes">Orientações ao paciente</label>
+                            <textarea id="pg-orientacoes" name="orientacoes" rows="2" maxlength="1500" placeholder="Ex.: fazer em dias alternados; aquecer 5 minutos antes.">{{ programa.orientacoes if programa and programa.orientacoes else '' }}</textarea>
+                        </div>
+                        <button type="submit" class="btn-primary">{{ "Salvar alterações" if programa else "Salvar e gerar link do paciente" }}</button>
+                    </form>
+                    <template data-program-template>
+                        <fieldset class="program-item" data-program-item>
+                            <input type="hidden" name="ex_id" value="">
+                            <div class="program-item-head">
+                                <input type="text" name="ex_nome" maxlength="120" aria-label="Exercício" placeholder="Nome do exercício" required>
+                                <button type="button" class="btn-ghost btn-small" data-program-remove aria-label="Remover exercício">✕</button>
+                            </div>
+                            <div class="program-item-dose">
+                                <input type="number" name="ex_series" min="1" max="10" aria-label="Séries" placeholder="Séries">
+                                <input type="text" name="ex_repeticoes" maxlength="60" aria-label="Repetições ou tempo" placeholder="Repetições / tempo">
+                                <input type="text" name="ex_frequencia" maxlength="40" aria-label="Frequência" placeholder="Frequência">
+                            </div>
+                            <input type="text" name="ex_obs" maxlength="300" aria-label="Observação" placeholder="Observação (carga, cuidado, progressão)">
+                            <input type="url" name="ex_video" maxlength="300" aria-label="Link de vídeo" placeholder="Link de vídeo (https://, opcional)">
+                            <p class="program-ref" data-program-ref hidden></p>
+                        </fieldset>
+                    </template>
                 </section>
 
                 <section class="card danger-zone">
