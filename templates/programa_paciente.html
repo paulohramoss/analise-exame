@@ -81,7 +81,8 @@
             <label for="dor_eva">Como está a dor hoje? (0 = nenhuma, 10 = a pior)</label>
             <select name="dor_eva" id="dor_eva">
                 <option value="">Prefiro não dizer</option>
-                {% for n in range(0, 11) %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+                {% set dor_hoje = adesao.dias[-1].dor if adesao.fez_hoje else none %}
+                {% for n in range(0, 11) %}<option value="{{ n }}"{% if dor_hoje == n %} selected{% endif %}>{{ n }}</option>{% endfor %}
             </select>
             <button type="submit" class="btn-primary">{{ "Atualizar o registro de hoje" if adesao.fez_hoje else "Fiz os exercícios hoje" }}</button>
         </form>

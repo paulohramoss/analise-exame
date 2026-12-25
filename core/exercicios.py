@@ -100,10 +100,10 @@ BIBLIOTECA = [
     _ex("step_down", "Joelho", "Descida de degrau controlada",
         "Em pé no degrau, desça o outro pé até tocar o chão com o joelho alinhado ao pé, sem deixar cair para dentro.",
         3, "8–12", "3x/semana", ["31475628"], "Dor patelofemoral"),
-    _ex("leg_press_lento", "Joelho", "Leg press lento com carga (carga pesada e lenta)",
+    _ex("leg_press_lento", "Joelho", "Leg press lento com carga pesada",
         "Carga que permita poucas repetições; 3 s para descer e 3 s para subir. Dor até 3/10 é aceitável.",
         4, "15 → 6 (aumentar a carga ao longo das semanas)", "3x/semana", ["19793213"], "Tendinopatia patelar"),
-    _ex("agachamento_declinado", "Joelho", "Agachamento unipodal em prancha declinada (excêntrico)",
+    _ex("agachamento_declinado", "Joelho", "Agachamento unipodal declinado",
         "Em uma prancha inclinada (~25°), desça devagar em uma perna só e suba com as duas.",
         3, "15", "2x/dia", ["19793213"], "Tendinopatia patelar"),
     _ex("nordico", "Joelho", "Nórdico de isquiotibiais",
@@ -169,7 +169,7 @@ BIBLIOTECA = [
     _ex("preensao", "Punho e mão", "Fortalecimento de preensão",
         "Aperte uma bola macia ou massinha, segure alguns segundos e solte.",
         3, "10", "diariamente", ["29032354"], "Artrose de mão"),
-    _ex("mobilidade_dedos", "Punho e mão", "Mobilidade dos dedos (abrir, fechar e oponência)",
+    _ex("mobilidade_dedos", "Punho e mão", "Mobilidade dos dedos",
         "Feche a mão sem forçar, abra bem os dedos e toque a ponta do polegar em cada dedo.",
         2, "10", "diariamente", ["29032354"], "Artrose de mão"),
 ]
@@ -254,6 +254,7 @@ def com_detalhes(itens: list[dict]) -> list[dict]:
         saida.append({
             **item,
             "como": base["como"] if base else "",
+            "indicacao": base["indicacao"] if base else "",
             "referencias": [{"pmid": p, **REFERENCIAS[p]} for p in base["refs"]] if base else [],
         })
     return saida
