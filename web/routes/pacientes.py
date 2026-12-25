@@ -10,9 +10,9 @@ import logging
 import os
 from datetime import date, datetime, timedelta, timezone
 
-from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, g, jsonify, make_response, redirect, render_template, request, url_for
 
-from core import acompanhamento, analyzer, comparacao, db, escriba, idioma, patient_crypto, privacy
+from core import acompanhamento, analyzer, comparacao, db, escriba, exercicios, idioma, patient_crypto, privacy
 from web import config, costs, posthog, prontuario
 from web.extensions import rate_limit
 from web.security import premium_required
@@ -149,6 +149,7 @@ def detalhe(paciente_id: str):
         tratamentos=tratamentos,
         tratamentos_ativos=[t for t in tratamentos if not t.get("data_fim")],
         evolucoes=evolucoes,
+        **_programa_context(paciente_id, cliente_id),
         linha_do_tempo=prontuario.linha_do_tempo(analises, tratamentos, evolucoes),
         grafico=prontuario.grafico_evolucao(evolucoes, tratamentos, analises),
         tipos_tratamento=prontuario.TIPOS_TRATAMENTO,
@@ -563,6 +564,107 @@ def nova_evolucao(paciente_id: str):
     else:
         flash("Não foi possível registrar a evolução agora.", "error")
     return redirect(url_for("pacientes.detalhe", paciente_id=paciente_id) + "#evolucao")
+
+
+def _programa_context(paciente_id: str, cliente_id: str) -> dict:
+    """Prescrição de exercícios no prontuário: programa ativo, adesão e biblioteca."""
+    programa = db.buscar_programa(paciente_id, cliente_id)
+    contexto = {"programa": None, "programa_itens": [], "programa_adesao": None, "programa_link": "",
+                "biblioteca_exercicios": exercicios.biblioteca_por_articulacao()}
+    if programa:
+        desde = (date.today() - timedelta(days=13)).isoformat()
+        contexto.update(
+            programa=programa,
+            programa_itens=exercicios.com_detalhes(programa.get("itens")),
+            programa_adesao=exercicios.adesao(db.listar_registros_programa(programa["id"], desde)),
+            programa_link=url_for("pacientes.programa_paciente", token=programa["token"], _external=True),
+        )
+    return contexto
+
+
+@bp.route("/pacientes/<paciente_id>/programa", methods=["POST"])
+@premium_required
+@rate_limit("PATIENT_WRITE_RATE_LIMIT", "120 per hour")
+def salvar_programa(paciente_id: str):
+    """Cria ou atualiza o programa de exercícios do paciente (o link dele continua o mesmo)."""
+    g.modo = "premium"
+    cliente_id, _ = _own_patient_or_404(paciente_id)
+    voltar = redirect(url_for("pacientes.detalhe", paciente_id=paciente_id) + "#programa")
+    itens, erros = exercicios.itens_from_form(request.form)
+    if erros:
+        for message in erros:
+            flash(message, "error")
+        return voltar
+    titulo = (request.form.get("titulo") or "").strip()[:120] or "Programa de exercícios"
+    orientacoes = privacy.redact_identifiers((request.form.get("orientacoes") or "").strip()[:1500])[0]
+    if not db.salvar_programa(paciente_id, cliente_id, titulo, orientacoes, itens, exercicios.novo_token()):
+        flash("Não foi possível salvar o programa agora.", "error")
+        return voltar
+    db.registrar_acesso_prontuario(cliente_id, paciente_id, "programa_exercicios")
+    _capture("exercise_program_saved")
+    flash("Programa de exercícios salvo. Envie o link ao paciente.", "success")
+    return voltar
+
+
+@bp.route("/pacientes/<paciente_id>/programa/novo-link", methods=["POST"])
+@premium_required
+@rate_limit("PATIENT_WRITE_RATE_LIMIT", "120 per hour")
+def novo_link_programa(paciente_id: str):
+    """Troca o link do paciente (o anterior deixa de abrir), ex.: se foi enviado à pessoa errada."""
+    g.modo = "premium"
+    cliente_id, _ = _own_patient_or_404(paciente_id)
+    programa = db.buscar_programa(paciente_id, cliente_id)
+    if programa and db.trocar_token_programa(programa["id"], cliente_id, exercicios.novo_token()):
+        flash("Novo link gerado. O link anterior não abre mais.", "success")
+    else:
+        flash("Não foi possível gerar um novo link agora.", "error")
+    return redirect(url_for("pacientes.detalhe", paciente_id=paciente_id) + "#programa")
+
+
+def _pagina_do_paciente(html: str):
+    """Página do link do paciente: fora de buscadores, sem cache e sem repassar o link a outros sites."""
+    response = make_response(html)
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+@bp.route("/p/<token>")
+@rate_limit("PATIENT_PROGRAM_RATE_LIMIT", "120 per hour")
+def programa_paciente(token: str):
+    """O programa de exercícios para o paciente: sem login, aberto pelo link com token."""
+    programa = db.buscar_programa_por_token(token) if exercicios.token_valido(token) else None
+    if not programa:
+        abort(404)
+    desde = (date.today() - timedelta(days=13)).isoformat()
+    html = render_template(
+        "programa_paciente.html",
+        programa=programa,
+        itens=exercicios.com_detalhes(programa.get("itens")),
+        adesao=exercicios.adesao(db.listar_registros_programa(programa["id"], desde)),
+        marca=db.buscar_marca_clinica(programa["cliente_id"]),
+        registrado=request.args.get("ok") == "1",
+    )
+    return _pagina_do_paciente(html)
+
+
+@bp.route("/p/<token>/fiz", methods=["POST"])
+@rate_limit("PATIENT_PROGRAM_RATE_LIMIT", "120 per hour")
+def programa_paciente_fiz(token: str):
+    """O paciente marca que fez os exercícios hoje, com a dor do dia (opcional)."""
+    programa = db.buscar_programa_por_token(token) if exercicios.token_valido(token) else None
+    if not programa:
+        abort(404)
+    try:
+        dor = int(request.form.get("dor_eva", "")) if request.form.get("dor_eva", "") != "" else None
+    except ValueError:
+        dor = None
+    if dor is not None and not 0 <= dor <= 10:
+        dor = None
+    db.registrar_execucao_programa(programa["id"], date.today().isoformat(), dor)
+    _capture("exercise_program_done")
+    return redirect(url_for("pacientes.programa_paciente", token=token, ok=1))
 
 
 @bp.route("/pacientes/<paciente_id>/evolucoes/organizar", methods=["POST"])

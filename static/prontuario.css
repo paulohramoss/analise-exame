@@ -33,6 +33,8 @@
 .pt-form input[type="search"],
 .pt-form input[type="date"],
 .pt-form input[type="number"],
+.pt-form input[type="url"],
+.program-share input[type="text"],
 .pt-form select,
 .pt-form textarea {
     width: 100%;

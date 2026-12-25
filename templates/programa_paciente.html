@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>{{ programa.titulo or "Seus exercícios" }} — Three Health</title>
+    {% import "_layout.html" as layout %}
+    {{ layout.head_assets() }}
+    <link rel="stylesheet" href="{{ static_url('style.css') }}">
+    <style>
+        body { background: #f4f7fb; }
+        .px-wrap { max-width: 640px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+        .px-head { display: flex; align-items: center; gap: .8rem; margin: .5rem 0 1rem; }
+        .px-head img { max-height: 48px; max-width: 120px; object-fit: contain; }
+        .px-clinic { font-weight: 800; font-size: 1.05rem; margin: 0; color: #111827; }
+        .px-contact { font-size: .8rem; color: #4b5563; margin: .1rem 0 0; }
+        .px-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 1rem 1.1rem; margin-bottom: .9rem; }
+        .px-title { font-size: 1.35rem; font-weight: 800; margin: 0 0 .3rem; color: #111827; }
+        .px-orient { white-space: pre-wrap; color: #334155; margin: .4rem 0 0; font-size: .95rem; }
+        .px-ex h2 { font-size: 1.05rem; margin: 0 0 .35rem; color: #111827; }
+        .px-dose { display: flex; flex-wrap: wrap; gap: .4rem; margin: .2rem 0 .5rem; }
+        .px-dose span { background: #eef4ff; color: #155FC4; border-radius: 999px; padding: .15rem .6rem; font-size: .8rem; font-weight: 700; }
+        .px-como { color: #334155; margin: 0 0 .4rem; font-size: .95rem; }
+        .px-obs { color: #8a5300; background: #fff7e6; border-radius: 8px; padding: .4rem .6rem; font-size: .88rem; margin: .3rem 0; }
+        .px-ref { font-size: .72rem; color: #64748b; margin: .4rem 0 0; }
+        .px-ref summary { cursor: pointer; }
+        .px-done { background: #ecfdf5; border-color: #86efac; }
+        .px-days { display: flex; gap: 4px; margin: .5rem 0 0; }
+        .px-days i { width: 14px; height: 14px; border-radius: 4px; background: #e2e8f0; display: inline-block; }
+        .px-days i.ok { background: #16a34a; }
+        .px-form label { font-weight: 700; display: block; margin: .3rem 0; }
+        .px-form select { width: 100%; padding: .55rem; border-radius: 10px; border: 1px solid #cbd5e1; font-size: 1rem; }
+        .px-form button { width: 100%; margin-top: .7rem; font-size: 1.05rem; padding: .8rem; }
+        .px-foot { font-size: .75rem; color: #64748b; text-align: center; margin-top: 1.2rem; }
+    </style>
+</head>
+<body>
+<main class="px-wrap">
+    <header class="px-head">
+        {% if marca.clinica_logo %}<img src="{{ marca.clinica_logo }}" alt="">{% endif %}
+        <div>
+            <p class="px-clinic">{{ marca.clinica_nome or "Seu programa de exercícios" }}</p>
+            {% if marca.clinica_contato %}<p class="px-contact">{{ marca.clinica_contato }}</p>{% endif %}
+        </div>
+    </header>
+
+    <section class="px-card">
+        <h1 class="px-title">{{ programa.titulo or "Programa de exercícios" }}</h1>
+        {% if programa.orientacoes %}<p class="px-orient">{{ programa.orientacoes }}</p>{% endif %}
+        <p class="px-orient">Faça os exercícios como foi combinado. Um pouco de desconforto (até 3 em 10) costuma ser esperado; se a dor passar disso ou durar até o dia seguinte, reduza e avise seu fisioterapeuta.</p>
+    </section>
+
+    {% for it in itens %}
+    <article class="px-card px-ex">
+        <h2>{{ loop.index }}. {{ it.nome }}</h2>
+        <div class="px-dose">
+            {% if it.series %}<span>{{ it.series }} série{{ 's' if it.series != 1 }}</span>{% endif %}
+            {% if it.repeticoes %}<span>{{ it.repeticoes }}</span>{% endif %}
+            {% if it.frequencia %}<span>{{ it.frequencia }}</span>{% endif %}
+        </div>
+        {% if it.como %}<p class="px-como">{{ it.como }}</p>{% endif %}
+        {% if it.obs %}<p class="px-obs">{{ it.obs }}</p>{% endif %}
+        {% if it.video %}<p><a href="{{ it.video }}" target="_blank" rel="noopener noreferrer">▶ Ver o vídeo do exercício</a></p>{% endif %}
+        {% if it.referencias %}
+        <details class="px-ref">
+            <summary>Base científica</summary>
+            {% for r in it.referencias %}
+            <p>{{ r.tipo }}: {{ r.autor }} {{ r.titulo }}. {{ r.revista }}, {{ r.ano }}. <a href="https://doi.org/{{ r.doi }}" target="_blank" rel="noopener noreferrer">doi:{{ r.doi }}</a></p>
+            {% endfor %}
+        </details>
+        {% endif %}
+    </article>
+    {% endfor %}
+
+    <section class="px-card px-form {{ 'px-done' if adesao.fez_hoje }}" id="registro">
+        {% if registrado or adesao.fez_hoje %}
+        <p><strong>✓ Registrado hoje.</strong> Obrigado! Seu fisioterapeuta acompanha a sua evolução.</p>
+        {% endif %}
+        <form method="POST" action="{{ url_for('pacientes.programa_paciente_fiz', token=programa.token) }}">
+            <label for="dor_eva">Como está a dor hoje? (0 = nenhuma, 10 = a pior)</label>
+            <select name="dor_eva" id="dor_eva">
+                <option value="">Prefiro não dizer</option>
+                {% for n in range(0, 11) %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn-primary">{{ "Atualizar o registro de hoje" if adesao.fez_hoje else "Fiz os exercícios hoje" }}</button>
+        </form>
+        <p class="px-contact" style="margin-top:.7rem">Últimos 14 dias: {{ adesao.feitos }} de {{ adesao.total }}</p>
+        <div class="px-days" aria-label="Dias com exercícios nos últimos 14 dias">
+            {% for d in adesao.dias %}<i class="{{ 'ok' if d.feito }}" title="{{ d.data }}"></i>{% endfor %}
+        </div>
+    </section>
+
+    <p class="px-foot">Este programa foi montado pelo seu fisioterapeuta. Ele não substitui as consultas. Guarde este link: ele é só seu.</p>
+</main>
+</body>
+</html>
