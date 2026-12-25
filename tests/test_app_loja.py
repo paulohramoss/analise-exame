@@ -85,6 +85,13 @@ def test_politica_de_privacidade_publica(client, monkeypatch):
     assert 'href="/privacidade"' in client.get("/login").get_data(as_text=True)
 
 
+def test_politica_cobre_o_link_do_paciente(client):
+    html = client.get("/privacidade").get_data(as_text=True)
+    assert 'id="paciente"' in html and "Programa de exercícios" in html
+    pagina = client.application.jinja_env.loader.get_source(client.application.jinja_env, "programa_paciente.html")[0]
+    assert 'href="/privacidade#paciente"' in pagina
+
+
 def test_sentry_inicia_e_nao_recebe_dado_clinico(monkeypatch):
     """Com o SDK de verdade: opção desconhecida derrubaria o app na partida."""
     import sentry_sdk

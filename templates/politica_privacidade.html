@@ -33,15 +33,32 @@
     <li><strong>Conta:</strong> nome, e-mail, senha (guardada só como hash), CPF ou CNPJ de quem contrata, perfil e registro profissional.</li>
     <li><strong>Exames:</strong> imagens, PDFs e a descrição clínica que você envia, e o resultado gerado. As imagens são usadas na análise e
       <strong>não ficam gravadas no nosso banco de dados</strong>; guardamos o resultado, a descrição e dados técnicos do arquivo, como nome, tipo e tamanho.</li>
-    <li><strong>Áudio:</strong> se você gravar a avaliação, o microfone é usado só enquanto você grava. O áudio é transcrito e não é guardado.</li>
+    <li><strong>Ditado:</strong> se você ditar uma avaliação ou uma sessão, a voz é transcrita pelo serviço do seu navegador (Google no Chrome, Apple no
+      Safari, Microsoft ou Google no Edge), conforme a política dele. Nós recebemos só o texto. Se um sistema integrado nos enviar um arquivo de áudio, ele é
+      transcrito pelo Google (Gemini) e não é guardado.</li>
     <li><strong>Prontuário:</strong> dados dos pacientes que você cadastrar, com tratamentos e evolução. Nome e CPF ficam cifrados.</li>
+    <li><strong>Programa de exercícios:</strong> os exercícios e as orientações do profissional, os dias em que o paciente marca que os fez e, se ele quiser
+      informar, a dor do dia (de 0 a 10).</li>
     <li><strong>Pagamentos:</strong> cobranças e situação do plano. Os dados do cartão são digitados na página do Asaas e não passam por nós.</li>
     <li><strong>Uso e segurança:</strong> páginas acessadas, data, endereço IP, navegador e registros de erro.</li>
     <li><strong>Novidades por e-mail:</strong> só se você marcar que quer receber.</li>
   </ul>
 
+  <h2 id="paciente">Se você é paciente e recebeu um link de exercícios</h2>
+  <ul>
+    <li><strong>Sem cadastro:</strong> a página abre pelo link, sem login, e não mostra seu nome nem seu CPF. Ela pode mostrar o nome e o contato da clínica.</li>
+    <li><strong>Quem tem o link consegue abrir a página</strong>, ver o programa e fazer registros. Não o compartilhe. Se ele foi parar com outra pessoa, peça
+      um novo ao profissional: o antigo para de funcionar.</li>
+    <li><strong>O que guardamos:</strong> os dias em que você marcou que fez os exercícios e a dor, se você informar. Informar a dor é opcional. Também ficam
+      registrados os acessos à página, com data, endereço IP e navegador.</li>
+    <li><strong>Quem vê:</strong> o profissional que montou o programa, para acompanhar sua evolução.</li>
+    <li><strong>Por quanto tempo:</strong> até o profissional excluir seu prontuário ou a conta dele. Os registros de acesso ficam por 12 meses.</li>
+    <li><strong>Para corrigir ou apagar:</strong> peça ao profissional que enviou o link{% if contato %} ou fale conosco{% endif %}.</li>
+    <li><strong>Vídeos e artigos:</strong> abrem em outros sites, que têm políticas próprias. Se o link chegou pelo WhatsApp, a mensagem segue as regras dele.</li>
+  </ul>
+
   <h2>Para que usamos</h2>
-  <p>Para gerar as análises, manter sua conta e seus prontuários, cobrar os planos, proteger o serviço, corrigir erros e cumprir obrigações legais.
+  <p>Para gerar as análises, organizar as anotações das sessões, manter sua conta e seus prontuários, acompanhar os exercícios prescritos, cobrar os planos, proteger o serviço, corrigir erros e cumprir obrigações legais.
     Não vendemos dados e não os usamos para publicidade de terceiros.</p>
 
   <h2>Como protegemos os identificadores</h2>
@@ -51,7 +68,7 @@
 
   <h2>Com quem compartilhamos</h2>
   <ul>
-    <li><strong>Google (Gemini) e Anthropic (Claude):</strong> recebem as imagens e o texto para gerar a análise. O áudio vai só para o Google.</li>
+    <li><strong>Google (Gemini) e Anthropic (Claude):</strong> recebem as imagens e os textos necessários para gerar a análise ou organizar a anotação da sessão.</li>
     <li><strong>Vercel e Supabase:</strong> hospedagem do sistema e do banco de dados.</li>
     <li><strong>Asaas:</strong> processamento dos pagamentos.</li>
     <li><strong>PostHog e Sentry:</strong> estatísticas de uso e registro de erros, sem enviar as imagens nem os laudos.</li>
@@ -63,7 +80,7 @@
 
   <h2>Por quanto tempo guardamos</h2>
   <ul>
-    <li>Resultados e prontuários: enquanto a conta existir, ou até você excluir o paciente.</li>
+    <li>Resultados, prontuários e programas de exercícios: enquanto a conta existir, ou até você excluir o paciente.</li>
     <li>Análises do teste gratuito: 90 dias.</li>
     <li>Registros de acesso: 12 meses.</li>
     <li>Cobranças: pelo prazo exigido pela lei fiscal, sem vínculo com o cadastro depois da exclusão da conta.</li>
@@ -72,7 +89,7 @@
 
   <h2 id="exclusao">Como excluir sua conta e seus dados</h2>
   <p>Entre na sua conta, abra <a href="/conta">Meus dados</a> e use <strong>Excluir minha conta</strong>. A exclusão é definitiva e apaga cadastro, resultados,
-    prontuários e histórico de acessos. Na mesma página você baixa uma cópia dos dados. Esqueceu a senha? <a href="/acesso">Recupere o acesso</a>.</p>
+    prontuários, programas de exercícios e histórico de acessos. Na mesma página você baixa uma cópia dos dados. Esqueceu a senha? <a href="/acesso">Recupere o acesso</a>.</p>
 
   <h2>Seus direitos</h2>
   <p>Pela LGPD (Lei 13.709/2018), você pode pedir confirmação do tratamento, acesso, correção, cópia ou eliminação dos seus dados, saber com quem foram
