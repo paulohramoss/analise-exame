@@ -21,7 +21,7 @@
             set('ex_frequencia', data.frequencia);
             const ref = node.querySelector('[data-program-ref]');
             if (ref && data.ref) {
-                ref.textContent = `Base: ${data.ref}`;
+                ref.textContent = (data.indicacao ? `Indicação: ${data.indicacao}. ` : '') + `Base: ${data.ref}`;
                 ref.hidden = false;
             }
         }

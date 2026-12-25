@@ -384,7 +384,8 @@
                                     <optgroup label="{{ grupo.articulacao }}">
                                         {% for e in grupo.exercicios %}
                                         <option value="{{ e.id }}" data-nome="{{ e.nome }}" data-series="{{ e.series }}" data-repeticoes="{{ e.repeticoes }}" data-frequencia="{{ e.frequencia }}"
-                                                data-ref="{% for r in e.referencias %}{{ r.autor }} {{ r.ano }} (PMID {{ r.pmid }}){% if not loop.last %}; {% endif %}{% endfor %}">{{ e.nome }} — {{ e.indicacao }}</option>
+                                                data-indicacao="{{ e.indicacao }}" title="{{ e.indicacao }}"
+                                                data-ref="{% for r in e.referencias %}{{ r.autor }} {{ r.ano }} (PMID {{ r.pmid }}){% if not loop.last %}; {% endif %}{% endfor %}">{{ e.nome }}</option>
                                         {% endfor %}
                                     </optgroup>
                                     {% endfor %}
@@ -406,7 +407,7 @@
                                 </div>
                                 <input type="text" name="ex_obs" value="{{ it.obs }}" maxlength="300" aria-label="Observação" placeholder="Observação (carga, cuidado, progressão)">
                                 <input type="url" name="ex_video" value="{{ it.video }}" maxlength="300" aria-label="Link de vídeo" placeholder="Link de vídeo (https://, opcional)">
-                                {% if it.referencias %}<p class="program-ref">Base: {% for r in it.referencias %}{{ r.autor }} {{ r.revista }} {{ r.ano }} (PMID {{ r.pmid }}){% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+                                {% if it.referencias %}<p class="program-ref">{% if it.indicacao %}Indicação: {{ it.indicacao }}. {% endif %}Base: {% for r in it.referencias %}{{ r.autor }} {{ r.revista }} {{ r.ano }} (PMID {{ r.pmid }}){% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
                             </fieldset>
                             {% endfor %}
                         </div>

@@ -343,3 +343,24 @@ def test_registro_do_paciente_depois_da_copia_desatualiza_a_copia(monkeypatch, d
     banco = _banco([_registro(data=dia)], exportado_em="2026-12-15T00:00:00+00:00")
     monkeypatch.setattr(db, "_get_client", lambda: banco)
     assert db.resumo_backup_prontuarios("cli-a")["copia_em_dia"] is em_dia
+
+
+def test_dor_registrada_hoje_continua_selecionada(client, fake):
+    _login_as(client, "a@example.com")
+    _salvar(client)
+    token = fake.programas["pac-a"]["token"]
+    html = client.get(f"/p/{token}").get_data(as_text=True)
+    assert 'value="3" selected' not in html  # nada registrado ainda: fica "Prefiro não dizer"
+    client.post(f"/p/{token}/fiz", data={"dor_eva": "3"})
+    html = client.get(f"/p/{token}?ok=1").get_data(as_text=True)
+    assert '<option value="3" selected>3</option>' in html and html.count(" selected>") == 1
+
+
+def test_biblioteca_mostra_so_o_nome_e_a_indicacao_vai_junto(client, fake):
+    _login_as(client, "a@example.com")
+    html = client.get("/pacientes/pac-a").get_data(as_text=True)
+    assert ">Agachamento até a cadeira</option>" in html  # sem a indicação colada no nome (cortava em tela estreita)
+    assert 'data-indicacao="Artrose de joelho; dor patelofemoral"' in html
+    _salvar(client)
+    html = client.get("/pacientes/pac-a").get_data(as_text=True)
+    assert "Indicação: Artrose de joelho; dor patelofemoral. Base: Lawford BJ et al." in html
