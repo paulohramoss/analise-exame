@@ -6,7 +6,7 @@
 #
 annotated-types==0.8.0
     # via pydantic
-anthropic==2.17.0
+anthropic==2.22.0
     # via -r requirements.in
 anyio==4.14.2
     # via
@@ -61,7 +61,7 @@ flask-limiter==4.1.1
     # via -r requirements.in
 google-auth==2.56.2
     # via google-genai
-google-genai==3.7.0
+google-genai==3.11.1
     # via -r requirements.in
 googleapis-common-protos==1.75.5
     # via opentelemetry-exporter-otlp-proto-http
@@ -152,9 +152,9 @@ packaging==26.2
     #   limits
 pillow==13.0.0
     # via -r requirements.in
-postgrest==2.34.1
+postgrest==2.34.3
     # via supabase
-posthog==8.11.2
+posthog==8.18.0
     # via -r requirements.in
 propcache==0.5.2
     # via yarl
@@ -188,9 +188,9 @@ python-dateutil==2.9.0.post0
     # via croniter
 python-dotenv==1.2.4
     # via -r requirements.in
-realtime==2.34.1
+realtime==2.34.3
     # via supabase
-redis==8.2.0
+redis==8.2.1
     # via
     #   -r requirements.in
     #   rq
@@ -202,9 +202,9 @@ requests==2.34.2
     #   opentelemetry-exporter-http-transport
     #   opentelemetry-exporter-otlp-proto-http
     #   posthog
-rq==3.0.1
+rq==3.1.0
     # via -r requirements.in
-sentry-sdk==3.0.2
+sentry-sdk==3.1.0
     # via -r requirements.in
 six==1.17.0
     # via python-dateutil
@@ -212,13 +212,13 @@ sniffio==1.3.1
     # via
     #   anthropic
     #   google-genai
-storage3==2.34.1
+storage3==2.34.3
     # via supabase
-supabase==2.34.1
+supabase==2.34.3
     # via -r requirements.in
-supabase-auth==2.34.1
+supabase-auth==2.34.3
     # via supabase
-supabase-functions==2.34.1
+supabase-functions==2.34.3
     # via supabase
 tenacity==9.1.4
     # via google-genai
@@ -245,6 +245,7 @@ typing-inspection==0.4.2
     # via pydantic
 urllib3==2.8.0
     # via
+    #   posthog
     #   requests
     #   sentry-sdk
 websockets==14.2
