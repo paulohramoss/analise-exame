@@ -159,7 +159,8 @@ def register(app: Flask, build_version: str) -> None:
         source = request.headers.get("Origin") or request.headers.get("Referer")
         if not source or _host_of(source) in _trusted_hosts():
             return None
-        logger.warning("Requisição recusada por origem não confiável (origin=%s, path=%s)", source, request.path)
+        logger.warning("Requisição recusada por origem não confiável (origin=%s, path=%s)",
+                       source, security.sem_link_do_paciente(request.path))
         return jsonify({"error": "Origem da requisição não permitida."}), 403
 
     @app.before_request
@@ -209,7 +210,7 @@ def register(app: Flask, build_version: str) -> None:
 
         if not _is_quiet(request.path):
             access_log.record(
-                endpoint=request.path,
+                endpoint=security.sem_link_do_paciente(request.path),
                 metodo=request.method,
                 status_code=response.status_code,
                 ip_address=security.get_ip(),

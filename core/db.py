@@ -1720,6 +1720,7 @@ def exportar_dados_cliente(cliente_id: str) -> dict | None:
                 .eq("cliente_id", cliente_id).order("created_at", desc=True).execute().data or []
             ),
             "pacientes": _exportar_prontuarios(db, cliente_id),
+            "programas_exercicio": _exportar_programas(db, cliente_id),
             "clinica": buscar_marca_clinica(cliente_id),
             "relatorios_paciente": _exportar_relatorios_paciente(db, cliente_id),
             **_exportar_acompanhamento(db, cliente_id),
@@ -1760,6 +1761,57 @@ def _exportar_prontuarios(db, cliente_id: str) -> list[dict]:
         paciente["tratamentos"] = [t for t in tratamentos if t["paciente_id"] == paciente["id"]]
         paciente["evolucoes"] = [e for e in evolucoes if e["paciente_id"] == paciente["id"]]
     return pacientes
+
+
+_LOTE_PROGRAMAS = 100  # ids por consulta, para o filtro caber na URL
+
+
+def _todas_as_linhas(consulta) -> list[dict]:
+    """Lê todas as páginas: o Supabase devolve no máximo 1000 linhas por consulta."""
+    linhas: list[dict] = []
+    while True:
+        pagina = consulta().range(len(linhas), len(linhas) + 999).execute().data or []
+        if not pagina:
+            return linhas
+        linhas.extend(pagina)
+
+
+def _exportar_programas(db, cliente_id: str) -> list[dict]:
+    """Programas de exercícios com os registros do paciente (sem o token, que é o segredo do link).
+
+    Sem try: se a leitura falhar, a exportação inteira falha. Uma cópia
+    incompleta marcada como em dia faria o profissional perder dados ao excluir a conta.
+    """
+    programas = _todas_as_linhas(lambda: (
+        db.table("programas_exercicio")
+        .select("id, paciente_id, titulo, orientacoes, itens, ativo, created_at, updated_at")
+        .eq("cliente_id", cliente_id).order("id")
+    ))
+    por_programa: dict[str, list[dict]] = {p["id"]: [] for p in programas}
+    ids = list(por_programa)
+    for inicio in range(0, len(ids), _LOTE_PROGRAMAS):
+        lote = ids[inicio:inicio + _LOTE_PROGRAMAS]
+        for registro in _todas_as_linhas(lambda lote=lote: (
+            db.table("programa_registros").select("programa_id, data, dor_eva, created_at")
+            .in_("programa_id", lote).order("programa_id").order("data")
+        )):
+            por_programa[registro.pop("programa_id")].append(registro)
+    return [{**p, "registros": por_programa[p["id"]]} for p in programas]
+
+
+def _ultima_mudanca_programas(db, cliente_id: str) -> list[str]:
+    """Datas mais recentes de programas e de registros do paciente."""
+    programas = _todas_as_linhas(lambda: (
+        db.table("programas_exercicio").select("id, updated_at").eq("cliente_id", cliente_id).order("id")
+    ))
+    datas = [p["updated_at"] for p in programas]
+    for inicio in range(0, len(programas), _LOTE_PROGRAMAS):
+        lote = [p["id"] for p in programas[inicio:inicio + _LOTE_PROGRAMAS]]
+        datas += [r["created_at"] for r in (
+            db.table("programa_registros").select("created_at").in_("programa_id", lote)
+            .order("created_at", desc=True).limit(1).execute().data or []
+        )]
+    return datas
 
 
 def marcar_exportacao_dados(cliente_id: str) -> None:
@@ -1805,6 +1857,7 @@ def resumo_backup_prontuarios(cliente_id: str) -> dict | None:
             _mais_recente(db, "pacientes", "updated_at", cliente_id),
             _mais_recente(db, "tratamentos", "updated_at", cliente_id),
             _mais_recente(db, "evolucoes", "created_at", cliente_id),
+            *_ultima_mudanca_programas(db, cliente_id),
         ]
         ultima = max((_parse_ts(a) for a in alteracoes if a), default=None)
         exportado = _parse_ts(exportado_em) if exportado_em else None
