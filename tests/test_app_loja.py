@@ -111,6 +111,7 @@ def test_sentry_inicia_e_nao_recebe_dado_clinico(monkeypatch):
     init_real = sentry_sdk.init
     monkeypatch.setattr(sentry_sdk, "init", lambda **kw: init_real(**kw, transport=Captura))
     monkeypatch.setenv("SENTRY_DSN", "https://chave@sentry.invalid/1")
+    monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "1")  # também cobre os spans
     try:
         app_module._init_sentry()
         teste = Flask("teste_sentry")
@@ -120,6 +121,11 @@ def test_sentry_inicia_e_nao_recebe_dado_clinico(monkeypatch):
             descricao = request.form["descricao"]
             raise RuntimeError(f"falhou com {len(descricao)} letras")
 
+        @teste.route("/p/<token>")
+        def paciente(token):
+            raise RuntimeError("falhou no link")
+
+        teste.test_client().get(f"/p/{segredo}")
         teste.test_client().post(
             f"/quebra?busca={segredo}", data={"descricao": segredo}, headers={"Cookie": f"s={segredo}", "X-Teste": segredo},
         )
@@ -129,4 +135,5 @@ def test_sentry_inicia_e_nao_recebe_dado_clinico(monkeypatch):
         init_real()  # desliga para os outros testes
     erro = "".join(enviados)
     assert "falhou com 13 letras" in erro
+    assert "falhou no link" in erro and "/p/<token>" in erro
     assert segredo not in erro

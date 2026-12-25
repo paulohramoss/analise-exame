@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import time
 from functools import wraps
 
@@ -21,6 +22,20 @@ from markupsafe import Markup
 from core import db, institucional
 from core.ttl_cache import TTLCache
 from web import config
+
+# O token de /p/<token> abre o programa do paciente sem login: é um segredo.
+_LINK_PACIENTE_RE = re.compile(r"/p/[\w%.~-]+")
+
+
+def sem_link_do_paciente(valor):
+    """Troca o segredo do link do paciente por <token> em textos, listas e dicionários (logs e telemetria)."""
+    if isinstance(valor, str):
+        return _LINK_PACIENTE_RE.sub("/p/<token>", valor)
+    if isinstance(valor, dict):
+        return {chave: sem_link_do_paciente(item) for chave, item in valor.items()}
+    if isinstance(valor, (list, tuple)):
+        return type(valor)(sem_link_do_paciente(item) for item in valor)
+    return valor
 
 logger = logging.getLogger(__name__)
 

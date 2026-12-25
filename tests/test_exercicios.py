@@ -242,3 +242,104 @@ def test_migration_cria_as_tabelas_com_rls():
     assert "create table if not exists public.programa_registros" in sql
     assert "unique (programa_id, data)" in sql and "enable row level security" in sql
     assert not re.search(r"\b(nome|cpf)\b\s+text", sql)
+
+
+def test_segredo_do_link_nao_vai_para_o_log_de_acesso(client, fake, monkeypatch):
+    from web import access_log
+
+    linhas = []
+    monkeypatch.setattr(access_log, "record", lambda **entry: linhas.append(entry["endpoint"]))
+    token = "Ab-_" * 8
+    client.get(f"/p/{token}")
+    client.post(f"/p/{token}/fiz")
+    client.get(f"/p/{token}/nao-existe")
+    client.get("/planos")
+    assert linhas == ["/p/<token>", "/p/<token>/fiz", "/p/<token>/nao-existe", "/planos"]
+
+
+class _Tabelas:
+    """Banco em memória com filtro, ordem e o teto de 1000 linhas por consulta do Supabase."""
+
+    def __init__(self, **tabelas):
+        self.tabelas = tabelas
+
+    def table(self, nome):
+        return _Consulta(self.tabelas.get(nome, []))
+
+
+class _Consulta:
+    def __init__(self, linhas):
+        self.linhas, self.colunas, self.faixa = list(linhas), "", (0, 999)
+
+    def select(self, colunas):
+        self.colunas = [c.strip() for c in colunas.split(",")]
+        return self
+
+    def eq(self, coluna, valor):
+        self.linhas = [r for r in self.linhas if r.get(coluna) == valor]
+        return self
+
+    def in_(self, coluna, valores):
+        self.linhas = [r for r in self.linhas if r.get(coluna) in valores]
+        return self
+
+    def order(self, coluna, desc=False):
+        if desc:
+            self.linhas.sort(key=lambda r: r[coluna], reverse=True)
+        return self
+
+    def limit(self, n):
+        self.faixa = (0, n - 1)
+        return self
+
+    def range(self, inicio, fim):
+        self.faixa = (inicio, fim)
+        return self
+
+    def execute(self):
+        inicio, fim = self.faixa
+        dados = [{c: r[c] for c in self.colunas if c in r} for r in self.linhas[inicio:min(fim, inicio + 999) + 1]]
+        return type("Resposta", (), {"data": dados})()
+
+
+def _banco(registros, exportado_em=None):
+    programa = {"titulo": "Joelho", "itens": [{"nome": "Ponte"}], "token": "segredo-do-link",
+                "updated_at": "2026-12-01T00:00:00+00:00"}
+    return _Tabelas(
+        clientes=[{"id": "cli-a", "email": "a@example.com", "dados_exportados_em": exportado_em}],
+        pacientes=[{"id": "pac-a", "cliente_id": "cli-a", "updated_at": "2026-12-01T00:00:00+00:00"}],
+        programas_exercicio=[{**programa, "id": "prog-a", "cliente_id": "cli-a", "paciente_id": "pac-a"},
+                             {**programa, "id": "prog-b", "cliente_id": "cli-b", "paciente_id": "pac-b"}],
+        programa_registros=registros,
+    )
+
+
+def _registro(programa_id="prog-a", data="2026-12-10", dor=3):
+    return {"programa_id": programa_id, "data": data, "dor_eva": dor, "created_at": f"{data[:10]}T12:00:00+00:00"}
+
+
+def test_exportacao_traz_programas_e_todos_os_registros(monkeypatch):
+    registros = [_registro() for _ in range(1500)] + [_registro("prog-b", dor=9)]
+    monkeypatch.setattr(db, "_get_client", lambda: _banco(registros))
+    monkeypatch.setattr(db, "_exportar_prontuarios", lambda *_: [])
+    programas = db.exportar_dados_cliente("cli-a")["programas_exercicio"]
+    assert [p["id"] for p in programas] == ["prog-a"] and programas[0]["itens"] == [{"nome": "Ponte"}]
+    assert len(programas[0]["registros"]) == 1500 and programas[0]["registros"][0]["dor_eva"] == 3
+    assert "segredo-do-link" not in str(programas)
+
+
+def test_exportacao_falha_em_vez_de_vir_sem_os_programas(monkeypatch):
+    def quebra(*_):
+        raise RuntimeError("banco fora")
+
+    monkeypatch.setattr(db, "_get_client", lambda: _banco([]))
+    monkeypatch.setattr(db, "_exportar_prontuarios", lambda *_: [])
+    monkeypatch.setattr(db, "_exportar_programas", quebra)
+    assert db.exportar_dados_cliente("cli-a") is None
+
+
+@pytest.mark.parametrize("dia,em_dia", [("2026-12-10", True), ("2026-12-20", False)])
+def test_registro_do_paciente_depois_da_copia_desatualiza_a_copia(monkeypatch, dia, em_dia):
+    banco = _banco([_registro(data=dia)], exportado_em="2026-12-15T00:00:00+00:00")
+    monkeypatch.setattr(db, "_get_client", lambda: banco)
+    assert db.resumo_backup_prontuarios("cli-a")["copia_em_dia"] is em_dia

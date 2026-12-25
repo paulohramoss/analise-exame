@@ -53,6 +53,9 @@ def _init_sentry() -> None:
         # Dado de saúde não vai para o Sentry — como no PostHog. O SDK 3 coleta quase
         # tudo por padrão, então cada categoria é desligada explicitamente.
         max_request_body_size="never",
+        before_send=lambda event, _hint: security.sem_link_do_paciente(event),
+        before_send_log=lambda log, _hint: security.sem_link_do_paciente(log),
+        before_send_span=lambda span, _hint: security.sem_link_do_paciente(span),
         data_collection={
             "user_info": False,
             "cookies": {"mode": "off"},
