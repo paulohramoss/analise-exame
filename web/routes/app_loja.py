@@ -9,7 +9,7 @@ from web import loja, security
 bp = Blueprint("app_loja", __name__)
 
 # Atualize a data sempre que o texto de templates/politica_privacidade.html mudar.
-POLITICA_VERSAO = "22/12/2026"
+POLITICA_VERSAO = "25/12/2026"
 
 
 @bp.route("/app")
