@@ -23,7 +23,7 @@ from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
 
-from core import annotations, dynamometry, escriba, idioma, follicles, lab_tests, pubmed, raciocinio
+from core import annotations, chat_clinico, dynamometry, escriba, idioma, follicles, lab_tests, pubmed, raciocinio
 from core.env import configured, gemini_enabled
 from core import ai_errors, ai_monitor, shared_cache
 from core.ai_errors import AIProvidersUnavailable
@@ -2424,6 +2424,40 @@ def organize_session_note(
     if not campos:
         raise ValueError("A IA não devolveu uma evolução aproveitável.")
     return {**campos, "nota": escriba.montar_nota(campos), "model_used": model, "usage": [item] if item else []}
+
+
+_CLINICAL_CHAT_TIMEOUT_SECONDS = float(os.environ.get("CLINICAL_CHAT_TIMEOUT_SECONDS", "45"))
+
+
+def answer_patient_question(
+    pergunta: str,
+    contexto: str,
+    fontes: dict,
+    historico: list[dict] | None,
+    api_key: str,
+    anthropic_api_key: str = "",
+    model_name: str = "gemini-2.5-flash",
+    posthog_client=None,
+    posthog_distinct_id: str | None = None,
+) -> dict:
+    """Chat clínico (core/chat_clinico.py): a pergunta do profissional respondida com o prontuário.
+
+    Só texto: Claude, com o Gemini de reserva. Levanta ValueError se a resposta vier vazia.
+    """
+    api_key, anthropic_api_key = configured(api_key), configured(anthropic_api_key)
+    use_gemini = bool(api_key) and gemini_enabled() and not (anthropic_api_key and _gemini_circuit_is_open())
+    if not use_gemini and not anthropic_api_key:
+        raise RuntimeError("Nenhum provedor de IA configurado.")
+    gemini_client = _make_gemini_client(api_key, posthog_client) if use_gemini else None
+    text, item, model = _generate_structured_text(
+        gemini_client, model_name, anthropic_api_key, [], chat_clinico.build_prompt(pergunta, contexto, historico),
+        time.monotonic() + _CLINICAL_CHAT_TIMEOUT_SECONDS, prefer_claude=True, json_mode=False,
+        posthog_client=posthog_client, posthog_distinct_id=posthog_distinct_id,
+    )
+    resultado = chat_clinico.processar_resposta(text, fontes)
+    if not resultado["resposta"]:
+        raise ValueError("A IA não devolveu uma resposta.")
+    return {**resultado, "model_used": model, "usage": [item] if item else []}
 
 
 def analyze_exam_from_bytes(

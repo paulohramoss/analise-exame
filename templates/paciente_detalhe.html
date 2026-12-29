@@ -9,6 +9,7 @@
     <script nonce="{{ csp_nonce() }}" src="{{ static_url('avaliacao-ditado.js') }}" defer></script>
     <script nonce="{{ csp_nonce() }}" src="{{ static_url('evolucao-escriba.js') }}" defer></script>
     <script nonce="{{ csp_nonce() }}" src="{{ static_url('programa-exercicios.js') }}" defer></script>
+    <script nonce="{{ csp_nonce() }}" src="{{ static_url('chat-clinico.js') }}" defer></script>
     <link rel="stylesheet" href="{{ static_url('style.css') }}">
     <link rel="stylesheet" href="{{ static_url('prontuario.css') }}">
 </head>
@@ -216,6 +217,32 @@
                         </div>
                         <button type="submit" class="btn-secondary">Criar lembrete</button>
                     </form>
+                </section>
+
+                <section class="card chat-card" id="chat" data-clinical-chat
+                         data-chat-url="{{ url_for('pacientes.perguntar', paciente_id=paciente.id) }}">
+                    <h2 class="pt-section-title">{{ layout.icon("message-circle", 20) }} Pergunte ao prontuário</h2>
+                    <p class="card-description">Pergunte sobre este paciente. A resposta usa só o que está registrado
+                        (laudos, tratamentos, evoluções e exercícios) e mostra de onde veio cada informação.</p>
+                    <div class="chat-log" data-chat-log aria-live="polite"></div>
+                    <div class="chat-suggestions" data-chat-suggestions>
+                        <button type="button" class="chat-chip" data-chat-suggestion>Como a dor e a função evoluíram?</button>
+                        <button type="button" class="chat-chip" data-chat-suggestion>O que os exames mostram?</button>
+                        <button type="button" class="chat-chip" data-chat-suggestion>Está fazendo os exercícios em casa?</button>
+                        <button type="button" class="chat-chip" data-chat-suggestion>Resuma o caso para um encaminhamento</button>
+                    </div>
+                    <form class="chat-form" data-chat-form>
+                        <label class="sr-only" for="chat-pergunta">Sua pergunta</label>
+                        <textarea id="chat-pergunta" rows="2" maxlength="1000" data-chat-input
+                                  placeholder="Ex.: a força melhorou desde o primeiro exame?"></textarea>
+                        <div class="chat-actions">
+                            <button type="submit" class="btn-primary" data-chat-send>Perguntar</button>
+                            <button type="button" class="btn-ghost" data-chat-clear hidden>Limpar conversa</button>
+                        </div>
+                    </form>
+                    <p class="chat-status" data-chat-status role="status"></p>
+                    <p class="findings-note">Apoio por IA: confira nas fontes antes de decidir. Nome e CPF não são
+                        enviados, e a conversa não fica salva.</p>
                 </section>
 
                 <section class="card correlation-card" id="correlacao">
