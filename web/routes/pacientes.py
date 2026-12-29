@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from flask import Blueprint, abort, flash, g, jsonify, make_response, redirect, render_template, request, url_for
 
-from core import acompanhamento, analyzer, comparacao, db, escriba, exercicios, idioma, patient_crypto, privacy
+from core import acompanhamento, analyzer, chat_clinico, comparacao, db, escriba, exercicios, idioma, patient_crypto, privacy
 from web import config, costs, posthog, prontuario
 from web.extensions import rate_limit
 from web.security import premium_required
@@ -706,6 +706,60 @@ def organizar_evolucao(paciente_id: str):
     _capture("session_note_organized")
     return jsonify({key: resultado[key] for key in ("nota", "dor_eva", "funcao", "faltou")})
 
+
+
+@bp.route("/pacientes/<paciente_id>/perguntar", methods=["POST"])
+@premium_required
+@rate_limit("CLINICAL_CHAT_RATE_LIMIT", "60 per hour")
+def perguntar(paciente_id: str):
+    """Chat clínico: pergunta sobre o paciente, resposta com o prontuário e as fontes (nada é salvo)."""
+    g.modo = "premium"
+    cliente_id, paciente = _own_patient_or_404(paciente_id)
+    data = request.get_json(silent=True) or {}
+    pergunta = str(data.get("pergunta") or "").strip()
+    if len(pergunta) < 3:
+        return jsonify({"error": "Escreva a sua pergunta sobre o paciente."}), 400
+    if len(pergunta) > chat_clinico.PERGUNTA_MAX_CHARS:
+        return jsonify({"error": f"Pergunta muito longa (até {chat_clinico.PERGUNTA_MAX_CHARS} caracteres)."}), 400
+    if not config.has_ai_provider():
+        return jsonify({"error": "Serviço de análise temporariamente indisponível. Tente novamente mais tarde."}), 503
+    if costs.blocked_by_cost_budget("premium"):
+        return jsonify({"error": "Limite de gasto diário atingido. Tente novamente mais tarde."}), 429
+
+    # Nome, CPF e telefone não vão para a IA: nem na pergunta, nem no prontuário, nem na conversa anterior.
+    nome = paciente.get("nome")
+
+    def _anonimo(texto):
+        return escriba.sem_nome(privacy.redact_identifiers(texto or "")[0], nome) if texto else texto
+
+    historico = [{"pergunta": _anonimo(t["pergunta"]), "resposta": _anonimo(t["resposta"])}
+                 for t in chat_clinico.historico_limpo(data.get("historico"))]
+    laudos = [{**a, "analise_completa": _anonimo(a.get("analise_completa"))}
+              for a in db.listar_laudos_para_correlacao(paciente_id, cliente_id)]
+    tratamentos = [{**t, "descricao": _anonimo(t.get("descricao"))} for t in db.listar_tratamentos(paciente_id, cliente_id)]
+    evolucoes = [{**e, "nota": _anonimo(e.get("nota"))} for e in db.listar_evolucoes(paciente_id, cliente_id)]
+    programa = db.buscar_programa(paciente_id, cliente_id)
+    if programa:
+        desde = (date.today() - timedelta(days=13)).isoformat()
+        programa = {"titulo": _anonimo(programa.get("titulo")), "itens": programa.get("itens") or [],
+                    "adesao": exercicios.adesao(db.listar_registros_programa(programa["id"], desde))}
+    perfil = {"idade": prontuario.idade(paciente.get("data_nascimento")), "sexo": paciente.get("sexo")}
+    contexto, fontes = chat_clinico.montar_contexto(perfil, laudos, tratamentos, evolucoes, programa)
+
+    try:
+        resultado = analyzer.answer_patient_question(
+            _anonimo(pergunta), contexto, fontes, historico,
+            api_key=config.get_api_key(), anthropic_api_key=config.get_anthropic_api_key(),
+            model_name=config.get_model_name(), posthog_client=posthog.init_posthog(),
+            posthog_distinct_id=str(cliente_id),
+        )
+    except Exception:
+        logger.exception("Falha no chat clínico")
+        return jsonify({"error": "Não foi possível responder agora. Tente de novo em instantes."}), 503
+    costs.record_analysis_cost("premium", {**resultado, "exam_type": "chat_clinico"})
+    db.registrar_acesso_prontuario(cliente_id, paciente_id, "chat_clinico")
+    _capture("clinical_chat_answered")
+    return jsonify({"resposta": resultado["resposta"], "fontes": resultado["fontes"]})
 
 @bp.route("/pacientes/<paciente_id>/correlacionar", methods=["POST"])
 @premium_required
