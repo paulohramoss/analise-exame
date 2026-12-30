@@ -8,7 +8,7 @@ annotated-types==0.8.0
     # via
     #   -c requirements.txt
     #   pydantic
-anthropic==2.22.0
+anthropic==2.25.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -88,7 +88,7 @@ docstring-parser==0.18.0
     # via
     #   -c requirements.txt
     #   anthropic
-fakeredis==2.41.0
+fakeredis==2.42.0
     # via -r requirements-dev.in
 filelock==4.3.0
     # via cachecontrol
@@ -106,7 +106,7 @@ google-auth==2.56.2
     # via
     #   -c requirements.txt
     #   google-genai
-google-genai==3.11.1
+google-genai==3.12.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -279,7 +279,7 @@ postgrest==2.34.3
     # via
     #   -c requirements.txt
     #   supabase
-posthog==8.18.0
+posthog==8.20.1
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -333,7 +333,7 @@ pyjwt==2.15.1
     #   supabase-auth
 pyparsing==3.3.3
     # via pip-requirements-parser
-pypdfium2==5.15.2
+pypdfium2==5.16.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
